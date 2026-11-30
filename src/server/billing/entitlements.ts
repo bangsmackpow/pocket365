@@ -70,12 +70,14 @@ const ENTERPRISE_FEATURES: EntitlementFeature[] = [
   'branding.white_label',
 ]
 
+export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000
+
 export const TIER_CATALOG: Record<PlanTier, TierDefinition> = {
   community: {
     tier: 'community',
-    name: 'Community / Self-Hosted Free',
+    name: 'Free Edition',
     tagline:
-      'Core single-tenant Entra ID & M365 operations on your own Cloudflare account',
+      'Core single-tenant Entra ID & M365 operations (no CIS/NIST benchmarks or MSP)',
     maxTenants: 1,
     maxUsers: 50,
     maxWebhooks: 0,
@@ -84,9 +86,9 @@ export const TIER_CATALOG: Record<PlanTier, TierDefinition> = {
   },
   pro: {
     tier: 'pro',
-    name: 'Pro Single-Tenant License',
+    name: 'Pro Single-Tenant',
     tagline:
-      'All single-tenant features (CIS fixes, BEC sweeps, alerts, onboarding, BitLocker) on your Cloudflare account',
+      'Full CIS & NIST benchmarks, 1-click fixes, BEC sweeps, alerts & BitLocker — zero MSP clutter (Hosted Cloud or Self-Hosted)',
     maxTenants: 1,
     maxUsers: 2500,
     maxWebhooks: 10,
@@ -95,10 +97,10 @@ export const TIER_CATALOG: Record<PlanTier, TierDefinition> = {
   },
   enterprise: {
     tier: 'enterprise',
-    name: 'Pocket365 Cloud SaaS (All Features + MSP)',
+    name: 'MSP Command Center',
     tagline:
-      'Single monthly subscription with all features + unlimited multi-tenant MSP command center',
-    maxTenants: 500,
+      'Flat-rate multi-tenant MSP console for up to 10 customer tenants (contact us for unlimited)',
+    maxTenants: 10,
     maxUsers: 100000,
     maxWebhooks: 100,
     auditRetentionDays: 2555,
@@ -211,7 +213,7 @@ export interface ActivePlanInfo {
   deploymentMode: DeploymentMode
   organizationId: string
   tier: PlanTier
-  source: 'env' | 'license_key' | 'stripe'
+  source: 'env' | 'license_key' | 'stripe' | 'trial'
   enforcement: 'off' | 'strict'
   licensee: string
   multiTenantEnabled: boolean
@@ -221,6 +223,9 @@ export interface ActivePlanInfo {
   auditRetentionDays: number
   expiresAt: number | null
   inGracePeriod: boolean
+  isTrial: boolean
+  trialExpired: boolean
+  trialDaysRemaining: number
   features: EntitlementFeature[]
 }
 
@@ -248,12 +253,15 @@ export async function getActivePlan(
 
   const now = Date.now()
   const expiresAt = stored?.expiresAt ?? null
+  const isStoredTrial = stored?.source === 'trial'
   const expired = expiresAt !== null && expiresAt < now
   const pastGrace =
     expiresAt !== null && expiresAt + GRACE_PERIOD_SECONDS * 1000 < now
+  // Free trials fall back to community immediately at expiry (no extra grace period)
+  const effectiveExpired = isStoredTrial ? expired : pastGrace
 
   let effectiveTier: PlanTier =
-    cfg.licenseEnforcement === 'strict' && pastGrace ? 'community' : rawTier
+    cfg.licenseEnforcement === 'strict' && effectiveExpired ? 'community' : rawTier
 
   // Self-hosted deployments are strictly single-tenant (capped at Pro features)
   if (cfg.deploymentMode === 'self_hosted' && effectiveTier === 'enterprise') {
@@ -267,6 +275,13 @@ export async function getActivePlan(
   const features = multiTenantEnabled
     ? effectiveDef.features
     : effectiveDef.features.filter((f) => f !== 'tenants.multi_tenant')
+
+  const isTrial = Boolean(isStoredTrial && !expired)
+  const trialExpired = Boolean(isStoredTrial && expired)
+  const trialDaysRemaining =
+    isTrial && expiresAt
+      ? Math.max(1, Math.ceil((expiresAt - now) / 86_400_000))
+      : 0
 
   return {
     deploymentMode: cfg.deploymentMode,
@@ -287,7 +302,10 @@ export async function getActivePlan(
     maxWebhooks: effectiveDef.maxWebhooks,
     auditRetentionDays: effectiveDef.auditRetentionDays,
     expiresAt,
-    inGracePeriod: Boolean(expired && !pastGrace),
+    inGracePeriod: Boolean(!isStoredTrial && expired && !pastGrace),
+    isTrial,
+    trialExpired,
+    trialDaysRemaining,
     features,
   }
 }
@@ -380,7 +398,7 @@ export async function requireEntitlement(
 
 export async function persistLicenseState(params: {
   organizationId?: string
-  source: 'env' | 'license_key' | 'stripe'
+  source: 'env' | 'license_key' | 'stripe' | 'trial'
   tier: PlanTier
   licensee: string
   rawLicenseKey?: string

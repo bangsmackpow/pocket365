@@ -26,6 +26,8 @@ interface StripeEventPayload {
       current_period_end?: number
       metadata?: {
         organizationId?: string
+        planTier?: string
+        maxTenants?: string
       }
       items?: {
         data?: Array<{ price?: { id?: string } }>
@@ -83,8 +85,22 @@ export const Route = createFileRoute('/api/billing/webhook')({
         const ipAddress = getClientIp(request)
         const organizationId = await resolveWebhookOrganizationId(obj)
 
+        const rawMaxTenants = obj?.metadata?.maxTenants
+          ? Number.parseInt(obj.metadata.maxTenants, 10)
+          : Number.NaN
+        const customMaxTenants =
+          Number.isFinite(rawMaxTenants) && rawMaxTenants >= 1
+            ? rawMaxTenants
+            : undefined
+        const metaPlanTier =
+          obj?.metadata?.planTier === 'pro' ||
+          obj?.metadata?.planTier === 'enterprise'
+            ? obj.metadata.planTier
+            : null
+
         if (eventType === 'checkout.session.completed') {
-          const tier = cfg.deploymentMode === 'saas' ? 'enterprise' : 'pro'
+          const tier =
+            metaPlanTier ?? (cfg.deploymentMode === 'saas' ? 'enterprise' : 'pro')
           await persistLicenseState({
             organizationId,
             source: 'stripe',
@@ -92,6 +108,7 @@ export const Route = createFileRoute('/api/billing/webhook')({
             licensee: obj?.customer || 'Stripe Subscriber',
             stripeCustomerId: obj?.customer ?? null,
             stripeSubscriptionId: obj?.subscription ?? null,
+            maxTenants: customMaxTenants,
             updatedBy: 'stripe:checkout',
           })
 
@@ -111,7 +128,7 @@ export const Route = createFileRoute('/api/billing/webhook')({
             action: 'billing.checkout_completed',
             target: obj?.subscription || obj?.id || 'checkout',
             status: 'success',
-            details: { eventType, tier, organizationId },
+            details: { eventType, tier, organizationId, customMaxTenants },
             ipAddress,
           })
         } else if (
@@ -121,10 +138,16 @@ export const Route = createFileRoute('/api/billing/webhook')({
           const priceId = obj?.items?.data?.[0]?.price?.id
           const isActive =
             obj?.status === 'active' || obj?.status === 'trialing'
+          const resolvedFromPrice = resolveTierFromStripePriceId(priceId, {
+            stripePricePro: cfg.stripePricePro,
+            stripePriceEnterprise:
+              cfg.stripePriceEnterprise || cfg.stripePriceSaas,
+          })
           const tier = isActive
-            ? cfg.deploymentMode === 'saas'
-              ? 'enterprise'
-              : resolveTierFromStripePriceId(priceId, cfg)
+            ? resolvedFromPrice !== 'community'
+              ? resolvedFromPrice
+              : metaPlanTier ??
+                (cfg.deploymentMode === 'saas' ? 'enterprise' : 'community')
             : 'community'
 
           await persistLicenseState({
@@ -134,6 +157,7 @@ export const Route = createFileRoute('/api/billing/webhook')({
             licensee: obj?.customer || 'Stripe Customer',
             stripeCustomerId: obj?.customer ?? null,
             stripeSubscriptionId: obj?.id ?? null,
+            maxTenants: customMaxTenants,
             expiresAt: obj?.current_period_end
               ? obj.current_period_end * 1000
               : null,

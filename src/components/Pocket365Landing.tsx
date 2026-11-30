@@ -64,19 +64,19 @@ const CAPABILITIES = [
 
 const TIERS = [
   {
-    name: 'Community Self-Hosted',
+    name: 'Free Edition',
     price: '$0',
     period: 'forever',
     badge: 'Single-Tenant',
     description:
-      'Deploy Pocket365 to your own Cloudflare account in minutes using the built-in browser setup wizard.',
+      'Core Microsoft 365 & Entra ID management on your own Cloudflare account or after your 7-day cloud trial.',
     highlights: [
-      'Full Cloudflare Free-tier compatible',
+      'Users, Groups, Mailboxes & Sign-in tools',
+      'Basic MFA coverage & Audit Logs',
       'Entra ID OIDC + 5-tier RBAC',
-      'User, Group, Mailbox & Sign-in tools',
-      '1-Click PowerShell Entra App bootstrap',
+      'Excludes CIS/NIST benchmarks & MSP',
     ],
-    ctaLabel: 'Deploy to Cloudflare',
+    ctaLabel: 'Deploy Self-Hosted Free',
     ctaHref:
       'https://deploy.workers.cloudflare.com/?url=https://github.com/bangsmackpow/pocket365',
     external: true,
@@ -86,32 +86,32 @@ const TIERS = [
     name: 'Pro Single-Tenant',
     price: '$49',
     period: '/month',
-    badge: 'Most Popular',
+    badge: '7-Day Free Trial',
     description:
-      'Unlock automated CIS remediation, R2 compliance snapshots, scheduled drift alerts, and priority support.',
+      'Hosted Cloud (same deployment, zero MSP clutter) or Self-Hosted with full CIS & NIST automation.',
     highlights: [
-      'Everything in Community Self-Hosted',
-      'All 24 CIS Benchmarks + 16 1-click fixes',
-      'Automated Teams/Slack/Discord drift alerts',
-      'Offline Ed25519-signed license key',
+      'Includes 7-day full-feature trial',
+      'All 24 CIS & NIST checks + 16 1-click fixes',
+      'BEC sweeps, Teams/Slack drift alerts & BitLocker',
+      '1 tenant • Zero MSP menus',
     ],
-    ctaLabel: 'View Licensing on Built by Vets',
-    ctaHref: 'https://builtbyvets.app/apps/pocket365#pricing',
-    external: true,
+    ctaLabel: 'Start 7-Day Free Trial',
+    ctaHref: '/login',
+    external: false,
     featured: true,
   },
   {
-    name: 'Hosted MSP Cloud',
+    name: 'MSP Command Center',
     price: '$149',
     period: '/month',
-    badge: 'Multi-Tenant MSP',
+    badge: 'Up to 10 Tenants',
     description:
-      'Managed cloud console with unlimited customer tenant onboarding via zero-secret Admin Consent.',
+      'Flat-rate multi-tenant MSP console for up to 10 customer tenants via zero-secret Admin Consent.',
     highlights: [
-      'Zero infrastructure to maintain',
-      'Multi-tenant MSP Command Center',
+      'Everything in Pro Single-Tenant',
+      'Flat rate for up to 10 managed tenants',
       'Per-technician tenant access scoping',
-      'Isolated org data across D1, KV & R2',
+      'Need unlimited tenants? Contact us',
     ],
     ctaLabel: 'Sign In to Cloud Console',
     ctaHref: '/login',
@@ -483,6 +483,25 @@ export function Pocket365Landing({
               </div>
             </div>
           ))}
+        </div>
+
+        <div className="mt-8 rounded-2xl bg-white border border-slate-200 p-6 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Managing More Than 10 Customer Tenants?
+            </h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              We offer custom unlimited-tenant MSP licensing tailored to large
+              service providers.
+            </p>
+          </div>
+          <a
+            href="mailto:hello@builtbyvets.app?subject=Pocket365%20Custom%20Unlimited%20MSP%20Plan"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
+          >
+            Please Contact Us
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
         </div>
       </section>
 

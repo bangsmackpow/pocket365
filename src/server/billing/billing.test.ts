@@ -2,7 +2,11 @@ import crypto from 'node:crypto'
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resetConfigCache } from '~/server/config'
+import { getDb } from '~/server/db'
+import { licenseState } from '~/server/db/schema'
 import { closeTestDb, initDbForTesting } from '~/server/db/test-d1'
+import { findOrCreateOrgForEntraTenant } from '~/server/orgs/service'
+import { eq } from 'drizzle-orm'
 import {
   EntitlementHttpError,
   getActivePlan,
@@ -171,5 +175,99 @@ describe('Phase 3 Tier Entitlements, Ed25519 Licensing & Stripe Webhooks', () =>
         stripePriceEnterprise: 'price_ent',
       }),
     ).toBe('enterprise')
+    expect(
+      resolveTierFromStripePriceId('price_pro', {
+        stripePricePro: 'price_pro',
+        stripePriceEnterprise: 'price_ent',
+      }),
+    ).toBe('pro')
+  })
+
+  it('provisions 7-day Pro trial on new SaaS orgs and falls back to Free (no CIS/NIST) at exact expiry', async () => {
+    process.env.DEPLOYMENT_MODE = 'saas'
+    process.env.LICENSE_ENFORCEMENT = 'strict'
+    resetConfigCache()
+
+    const { org } = await findOrCreateOrgForEntraTenant({
+      homeEntraTenantId: '99999999-1111-1111-1111-111111111111',
+      ownerUpn: 'admin@trialcorp.com',
+    })
+
+    const activeTrial = await getActivePlan(org.id)
+    expect(activeTrial.tier).toBe('pro')
+    expect(activeTrial.source).toBe('trial')
+    expect(activeTrial.isTrial).toBe(true)
+    expect(activeTrial.trialExpired).toBe(false)
+    expect(activeTrial.trialDaysRemaining).toBe(7)
+    expect(activeTrial.maxTenants).toBe(1)
+
+    // Trial grants CIS/NIST benchmarks, but zero MSP multi-tenant access
+    await expect(
+      requireEntitlement('cis.benchmarks', {
+        oid: 'u1',
+        upn: 'admin@trialcorp.com',
+        role: 'owner',
+        organizationId: org.id,
+      }),
+    ).resolves.toBeTruthy()
+    await expect(
+      requireEntitlement('tenants.multi_tenant', {
+        oid: 'u1',
+        upn: 'admin@trialcorp.com',
+        role: 'owner',
+        organizationId: org.id,
+      }),
+    ).rejects.toThrowError(EntitlementHttpError)
+
+    // Fast-forward trial expiration just past now (zero grace period on trial)
+    await getDb()
+      .update(licenseState)
+      .set({ expiresAt: Date.now() - 1000 })
+      .where(eq(licenseState.organizationId, org.id))
+      .run()
+
+    const expiredPlan = await getActivePlan(org.id)
+    expect(expiredPlan.tier).toBe('community')
+    expect(expiredPlan.isTrial).toBe(false)
+    expect(expiredPlan.trialExpired).toBe(true)
+    expect(expiredPlan.trialDaysRemaining).toBe(0)
+
+    await expect(
+      requireEntitlement('cis.benchmarks', {
+        oid: 'u1',
+        upn: 'admin@trialcorp.com',
+        role: 'owner',
+        organizationId: org.id,
+      }),
+    ).rejects.toThrowError(EntitlementHttpError)
+  })
+
+  it('caps MSP Command Center at 10 tenants by default and supports custom unlimited override', async () => {
+    process.env.DEPLOYMENT_MODE = 'saas'
+    process.env.LICENSE_ENFORCEMENT = 'strict'
+    resetConfigCache()
+
+    await persistLicenseState({
+      organizationId: 'org_msp_flat',
+      source: 'stripe',
+      tier: 'enterprise',
+      licensee: 'Standard MSP',
+      updatedBy: 'stripe:checkout',
+    })
+    const defaultMsp = await getActivePlan('org_msp_flat')
+    expect(defaultMsp.tier).toBe('enterprise')
+    expect(defaultMsp.maxTenants).toBe(10)
+    expect(defaultMsp.multiTenantEnabled).toBe(true)
+
+    await persistLicenseState({
+      organizationId: 'org_msp_custom',
+      source: 'stripe',
+      tier: 'enterprise',
+      licensee: 'Enterprise Custom MSP',
+      maxTenants: 500,
+      updatedBy: 'stripe:checkout',
+    })
+    const customMsp = await getActivePlan('org_msp_custom')
+    expect(customMsp.maxTenants).toBe(500)
   })
 })

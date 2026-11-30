@@ -450,6 +450,45 @@ function CisBenchmarksPage() {
           Evaluating live tenant policies against CIS Microsoft 365
           Benchmarks...
         </div>
+      ) : scanQuery.isError ? (
+        (() => {
+          const errMsg =
+            scanQuery.error instanceof Error
+              ? scanQuery.error.message
+              : 'Unable to run compliance benchmark scan.'
+          const isEntitlementError =
+            /higher Pocket365 plan|cis\.benchmarks/i.test(errMsg)
+          if (isEntitlementError) {
+            return (
+              <div className="bg-white rounded-2xl border border-indigo-200 p-8 text-center space-y-3 shadow-xs">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold border border-indigo-200">
+                  Pro &amp; MSP Feature
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  CIS &amp; NIST Benchmarks Require Pro or MSP
+                </h2>
+                <p className="text-sm text-slate-600 max-w-lg mx-auto">
+                  The Free Edition includes core Entra ID &amp; M365 administration
+                  without CIS/NIST compliance scans or 1-click fixes. Upgrade to
+                  Pro ($49/mo) or MSP Command Center ($149/mo) to unlock.
+                </p>
+                <div className="pt-1">
+                  <Link
+                    to="/billing"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
+                  >
+                    Upgrade on Plan &amp; Licensing →
+                  </Link>
+                </div>
+              </div>
+            )
+          }
+          return (
+            <div className="bg-rose-50 rounded-xl border border-rose-200 p-6 text-sm text-rose-900">
+              {errMsg}
+            </div>
+          )
+        })()
       ) : filteredChecks.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
           No benchmark controls match this filter.

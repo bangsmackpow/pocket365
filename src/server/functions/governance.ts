@@ -36,6 +36,7 @@ async function waitMs(ms: number): Promise<void> {
 export const runCisBenchmarkScanFn = createServerFn({ method: 'GET' }).handler(
   async () => {
     const session = await requireSession()
+    await requireEntitlement('cis.benchmarks', session)
     const scan = await collectCisScan()
     const db = getDb()
     const history = await db
@@ -65,6 +66,7 @@ export const runCisBenchmarkScanFn = createServerFn({ method: 'GET' }).handler(
 export const saveCisSnapshotFn = createServerFn({ method: 'POST' }).handler(
   async () => {
     const session = await requireRole('admin', undefined, 'cis.save_snapshot')
+    await requireEntitlement('cis.benchmarks', session)
     const scan = await collectCisScan()
     const db = getDb()
     const id = crypto.randomUUID()

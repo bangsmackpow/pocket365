@@ -15,6 +15,7 @@ export async function createStripeCheckoutSession(
     secretKey: string
     priceId: string
     organizationId: string
+    planTier?: 'pro' | 'enterprise'
     customerEmail: string
     existingCustomerId?: string | null
     successUrl: string
@@ -24,7 +25,7 @@ export async function createStripeCheckoutSession(
 ): Promise<StripeCheckoutSessionResult> {
   if (!params.secretKey || !params.priceId) {
     throw new Error(
-      'Stripe Checkout is not configured (set STRIPE_SECRET_KEY and STRIPE_PRICE_SAAS).',
+      'Stripe Checkout is not configured for this plan (set STRIPE_SECRET_KEY and the corresponding STRIPE_PRICE_* secret).',
     )
   }
 
@@ -39,6 +40,11 @@ export async function createStripeCheckoutSession(
     cancel_url: params.cancelUrl,
     allow_promotion_codes: 'true',
   })
+
+  if (params.planTier) {
+    body.set('metadata[planTier]', params.planTier)
+    body.set('subscription_data[metadata][planTier]', params.planTier)
+  }
 
   if (params.existingCustomerId) {
     body.set('customer', params.existingCustomerId)

@@ -26,6 +26,8 @@ export const getBillingStatusFn = createServerFn({ method: 'GET' }).handler(
       getOrganizationById(session.organizationId),
     ])
 
+    const mspPriceId = cfg.stripePriceEnterprise || cfg.stripePriceSaas
+
     return {
       deploymentMode: cfg.deploymentMode,
       plan,
@@ -39,8 +41,10 @@ export const getBillingStatusFn = createServerFn({ method: 'GET' }).handler(
         : null,
       catalog: Object.values(TIER_CATALOG),
       stripeConfigured: Boolean(cfg.stripeWebhookSecret),
+      stripeProConfigured: Boolean(cfg.stripeSecretKey && cfg.stripePricePro),
+      stripeMspConfigured: Boolean(cfg.stripeSecretKey && mspPriceId),
       stripeCheckoutConfigured: Boolean(
-        cfg.stripeSecretKey && cfg.stripePriceSaas,
+        cfg.stripeSecretKey && (mspPriceId || cfg.stripePricePro),
       ),
       licensePublicKeyConfigured: Boolean(cfg.licensePublicKeyPem),
     }
@@ -93,17 +97,29 @@ export const applyLicenseKeyFn = createServerFn({ method: 'POST' })
     return { ok: true, plan: await getActivePlan(session.organizationId) }
   })
 
-export const startSaasCheckoutFn = createServerFn({ method: 'POST' }).handler(
-  async () => {
+const startCheckoutSchema = z
+  .object({
+    plan: z.enum(['pro', 'enterprise']).default('enterprise'),
+  })
+  .default({ plan: 'enterprise' })
+
+export const startSaasCheckoutFn = createServerFn({ method: 'POST' })
+  .validator((input: unknown) => startCheckoutSchema.parse(input))
+  .handler(async ({ data }) => {
     const req = getRequest()
     const session = await requireRole('owner', req, 'billing.start_checkout')
     const cfg = getConfig()
     const org = await getOrganizationById(session.organizationId)
+    const priceId =
+      data.plan === 'pro'
+        ? cfg.stripePricePro
+        : cfg.stripePriceEnterprise || cfg.stripePriceSaas
 
     const checkout = await createStripeCheckoutSession({
       secretKey: cfg.stripeSecretKey,
-      priceId: cfg.stripePriceSaas,
+      priceId,
       organizationId: session.organizationId,
+      planTier: data.plan,
       customerEmail: session.upn,
       existingCustomerId: org?.stripeCustomerId ?? null,
       successUrl: buildCanonicalUrl('/billing?checkout=success', req),
@@ -118,13 +134,12 @@ export const startSaasCheckoutFn = createServerFn({ method: 'POST' }).handler(
       action: 'billing.checkout_started',
       target: checkout.id,
       status: 'success',
-      details: { organizationId: session.organizationId },
+      details: { organizationId: session.organizationId, planTier: data.plan },
       ipAddress: getClientIp(req),
     })
 
     return { url: checkout.url }
-  },
-)
+  })
 
 export const openStripePortalFn = createServerFn({ method: 'POST' }).handler(
   async () => {

@@ -2,11 +2,14 @@ import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { getDb } from '~/server/db'
 import {
+  licenseState,
   organizations,
   type OrganizationRow,
   type PlanTier,
   type SubscriptionStatus,
 } from '~/server/db/schema'
+
+const TRIAL_SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
 
 export const DEFAULT_ORG_ID = 'default'
 
@@ -115,15 +118,37 @@ export async function findOrCreateOrgForEntraTenant(params: {
     slug,
     homeEntraTenantId: normalizedTid,
     ownerUpn: params.ownerUpn.toLowerCase(),
-    planTier: 'community',
+    planTier: 'pro',
     stripeCustomerId: null,
     stripeSubscriptionId: null,
-    subscriptionStatus: 'inactive',
+    subscriptionStatus: 'trialing',
     createdAt: now,
     updatedAt: now,
   }
 
   await db.insert(organizations).values(row).run()
+
+  // Seed a 7-day Pro single-tenant trial (full CIS/NIST; falls back to Free on expiry)
+  await db
+    .insert(licenseState)
+    .values({
+      id: `org:${id}`,
+      organizationId: id,
+      source: 'trial',
+      tier: 'pro',
+      licensee: name,
+      licenseKeyEnc: null,
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+      maxTenants: 1,
+      maxUsers: 2500,
+      expiresAt: now + TRIAL_SEVEN_DAYS_MS,
+      updatedBy: 'system:trial',
+      updatedAt: now,
+    })
+    .onConflictDoNothing()
+    .run()
+
   return { org: row, created: true }
 }
 

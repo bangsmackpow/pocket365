@@ -4,12 +4,14 @@ import { getRequest } from '@tanstack/react-start/server'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { requireRole, requireSession } from '~/server/auth/guards'
+import { getActivePlan, isFeatureEntitled } from '~/server/billing/entitlements'
 import { getDb } from '~/server/db'
 import { listAuditLogs, recordAuditLog } from '~/server/db/audit'
 import {
   ignoredActionItems,
   type AuditLogRow,
   type JobRow,
+  type PlanTier,
 } from '~/server/db/schema'
 import {
   getRuntimeSettings,
@@ -84,6 +86,15 @@ export interface DashboardLicenseSummary {
 export interface DashboardDataResult {
   readiness: ConfigReadiness
   deploymentMode: 'self_hosted' | 'saas'
+  cisBenchmarksEnabled: boolean
+  plan: {
+    tier: PlanTier
+    source: string
+    isTrial: boolean
+    trialExpired: boolean
+    trialDaysRemaining: number
+    expiresAt: number | null
+  }
   settings: RuntimeSettings
   organization: GraphOrganization | null
   subscribedSkus: GraphSubscribedSku[]
@@ -103,19 +114,28 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' }).handler(
     const orgId = session.organizationId || DEFAULT_ORG_ID
     const db = getDb()
 
-    const [readiness, settings, recentAudits, recentJobs, ignoredRows] =
-      await Promise.all([
-        getEffectiveConfigReadiness(),
-        getRuntimeSettings(),
-        listAuditLogs({ limit: 8 }),
-        listJobs({ limit: 8 }),
-        db
-          .select()
-          .from(ignoredActionItems)
-          .where(eq(ignoredActionItems.organizationId, orgId))
-          .all()
-          .catch(() => []),
-      ])
+    const [
+      readiness,
+      plan,
+      cisBenchmarksEnabled,
+      settings,
+      recentAudits,
+      recentJobs,
+      ignoredRows,
+    ] = await Promise.all([
+      getEffectiveConfigReadiness(),
+      getActivePlan(orgId),
+      isFeatureEntitled('cis.benchmarks', orgId),
+      getRuntimeSettings(),
+      listAuditLogs({ limit: 8 }),
+      listJobs({ limit: 8 }),
+      db
+        .select()
+        .from(ignoredActionItems)
+        .where(eq(ignoredActionItems.organizationId, orgId))
+        .all()
+        .catch(() => []),
+    ])
 
     const ignoredMap = new Map<string, { reason: string | null }>()
     for (const row of ignoredRows) {
@@ -149,14 +169,32 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' }).handler(
     if (readiness.graphConfigured) {
       try {
         const graph = await getGraphClient()
-        const [org, skus, cisScan] = await Promise.all([
+        const [org, skus, cisScan, rawMfaRegs] = await Promise.all([
           graph.getOrganization().catch(() => null),
           graph.listSubscribedSkus().catch(() => []),
-          collectCisScan().catch(() => null),
+          cisBenchmarksEnabled ? collectCisScan().catch(() => null) : Promise.resolve(null),
+          !cisBenchmarksEnabled
+            ? graph
+                .listUserRegistrationDetails({ top: 500 })
+                .then((r) => r.items)
+                .catch(() => null)
+            : Promise.resolve(null),
         ])
 
         organization = org
         subscribedSkus = skus
+
+        if (!cisBenchmarksEnabled && rawMfaRegs) {
+          const mfaCapable = rawMfaRegs.filter((u) => Boolean(u.isMfaCapable)).length
+          mfa.allUsersMfaPct =
+            rawMfaRegs.length > 0
+              ? Math.round((mfaCapable / rawMfaRegs.length) * 100)
+              : 0
+          const admins = rawMfaRegs.filter((u) => Boolean(u.isAdmin))
+          const adminMfa = admins.filter((u) => Boolean(u.isMfaCapable)).length
+          mfa.adminMfaPct =
+            admins.length > 0 ? Math.round((adminMfa / admins.length) * 100) : 100
+        }
 
         if (cisScan) {
           const sum = summarizeCisChecks(cisScan.checks)
@@ -250,6 +288,15 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' }).handler(
     return {
       readiness,
       deploymentMode: readiness.deploymentMode,
+      cisBenchmarksEnabled,
+      plan: {
+        tier: plan.tier,
+        source: plan.source,
+        isTrial: plan.isTrial,
+        trialExpired: plan.trialExpired,
+        trialDaysRemaining: plan.trialDaysRemaining,
+        expiresAt: plan.expiresAt,
+      },
       settings,
       organization,
       subscribedSkus,

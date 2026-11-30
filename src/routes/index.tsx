@@ -174,41 +174,45 @@ export function DashboardPage() {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Real-time compliance posture (CIS M365 & NIST SP 800-171), prioritized action queue, and tenant health telemetry.
+            {data.cisBenchmarksEnabled
+              ? 'Real-time compliance posture (CIS M365 & NIST SP 800-171), prioritized action queue, and tenant health telemetry.'
+              : 'Core Microsoft 365 tenant health, MFA coverage, and licensing telemetry (Free Edition).'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Framework Toggle */}
-          <div className="inline-flex items-center rounded-xl bg-slate-100 p-1 text-xs font-medium text-slate-600">
-            <button
-              type="button"
-              onClick={() => setFramework('all')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                framework === 'all' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'hover:text-slate-900'
-              }`}
-            >
-              Unified View
-            </button>
-            <button
-              type="button"
-              onClick={() => setFramework('cis')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                framework === 'cis' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'hover:text-slate-900'
-              }`}
-            >
-              CIS M365
-            </button>
-            <button
-              type="button"
-              onClick={() => setFramework('nist')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                framework === 'nist' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'hover:text-slate-900'
-              }`}
-            >
-              NIST SP 800-171
-            </button>
-          </div>
+          {/* Framework Toggle (Pro / MSP only) */}
+          {data.cisBenchmarksEnabled && (
+            <div className="inline-flex items-center rounded-xl bg-slate-100 p-1 text-xs font-medium text-slate-600">
+              <button
+                type="button"
+                onClick={() => setFramework('all')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${
+                  framework === 'all' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'hover:text-slate-900'
+                }`}
+              >
+                Unified View
+              </button>
+              <button
+                type="button"
+                onClick={() => setFramework('cis')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${
+                  framework === 'cis' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'hover:text-slate-900'
+                }`}
+              >
+                CIS M365
+              </button>
+              <button
+                type="button"
+                onClick={() => setFramework('nist')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${
+                  framework === 'nist' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'hover:text-slate-900'
+                }`}
+              >
+                NIST SP 800-171
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -249,6 +253,25 @@ export function DashboardPage() {
         </div>
       )}
 
+      {data.plan.isTrial && (
+        <div className="rounded-2xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-sm text-indigo-950 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="h-4 w-4 text-indigo-600 shrink-0" />
+            <span>
+              <strong>7-Day Free Trial:</strong>{' '}
+              {data.plan.trialDaysRemaining} day(s) remaining with full CIS
+              &amp; NIST compliance benchmarks and 1-click fixes.
+            </span>
+          </div>
+          <Link
+            to="/billing"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+          >
+            Choose Plan
+          </Link>
+        </div>
+      )}
+
       {data.graphError && (
         <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900 flex items-start gap-3">
           <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
@@ -262,37 +285,61 @@ export function DashboardPage() {
       {/* KPI Scorecards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Compliance Card */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              {framework === 'nist'
-                ? 'NIST SP 800-171'
-                : framework === 'cis'
-                  ? 'CIS M365 Benchmark'
-                  : 'Unified Compliance Posture'}
-            </span>
-            <ShieldCheck className="h-5 w-5 text-indigo-600" />
+        {data.cisBenchmarksEnabled ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                {framework === 'nist'
+                  ? 'NIST SP 800-171'
+                  : framework === 'cis'
+                    ? 'CIS M365 Benchmark'
+                    : 'Unified Compliance Posture'}
+              </span>
+              <ShieldCheck className="h-5 w-5 text-indigo-600" />
+            </div>
+            <div className="mt-3 flex items-baseline gap-2">
+              <span className="text-3xl font-extrabold text-slate-900">{score}%</span>
+              <span
+                className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                  grade.tone === 'emerald'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : grade.tone === 'indigo'
+                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                      : grade.tone === 'amber'
+                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                }`}
+              >
+                {grade.label}
+              </span>
+            </div>
+            <div className="mt-2 text-xs text-slate-500">
+              {data.compliance.passed} passed • {data.compliance.failed} failed • {data.compliance.oneClickFixable} 1-click fixes
+            </div>
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-slate-900">{score}%</span>
-            <span
-              className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                grade.tone === 'emerald'
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  : grade.tone === 'indigo'
-                    ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                    : grade.tone === 'amber'
-                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                      : 'bg-rose-50 text-rose-700 border border-rose-200'
-              }`}
-            >
-              {grade.label}
-            </span>
+        ) : (
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                CIS &amp; NIST Benchmarks
+              </span>
+              <ShieldCheck className="h-5 w-5 text-slate-400" />
+            </div>
+            <div className="mt-2">
+              <span className="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                Free Edition — Locked
+              </span>
+              <p className="text-xs text-slate-500 mt-2">
+                Upgrade to Pro ($49/mo) or MSP ($149/mo) to unlock CIS &amp; NIST compliance scoring and 1-click fixes.
+              </p>
+            </div>
+            <div className="mt-2 text-xs">
+              <Link to="/billing" className="text-indigo-600 hover:underline font-semibold">
+                Upgrade Plan →
+              </Link>
+            </div>
           </div>
-          <div className="mt-2 text-xs text-slate-500">
-            {data.compliance.passed} passed • {data.compliance.failed} failed • {data.compliance.oneClickFixable} 1-click fixes
-          </div>
-        </div>
+        )}
 
         {/* MFA Coverage Card */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
@@ -352,6 +399,7 @@ export function DashboardPage() {
       </div>
 
       {/* Priority Action Items / To-Dos */}
+      {data.cisBenchmarksEnabled ? (
       <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -518,6 +566,24 @@ export function DashboardPage() {
           </div>
         )}
       </section>
+      ) : (
+        <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-sm font-bold text-slate-900">
+              CIS &amp; NIST Compliance Automation Unavailable on Free Edition
+            </div>
+            <p className="text-xs text-slate-600 max-w-2xl">
+              Your core M365 operations (Users, Groups, Sign-in Logs, MFA Coverage, and Audit Logs) remain active. Upgrade to Pro ($49/mo) for single-tenant CIS/NIST posture scanning &amp; 1-click fixes, or MSP ($149/mo) for up to 10 customer tenants.
+            </p>
+          </div>
+          <Link
+            to="/billing"
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+          >
+            View Plans &amp; Upgrade
+          </Link>
+        </section>
+      )}
 
       {/* Subscribed Licenses & Recent Activity Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
