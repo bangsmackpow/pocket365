@@ -6,6 +6,7 @@ import {
   classifyGraphError,
   decodeJwtRolesClaim,
   diagnoseSignInError,
+  POCKET365_GRAPH_PERMISSIONS,
 } from './signin-errors'
 
 describe('Sign-in Logs Troubleshooting & Graph Permissions', () => {
@@ -125,5 +126,29 @@ describe('Sign-in Logs Troubleshooting & Graph Permissions', () => {
     expect(filter).toContain("userPrincipalName eq 'bob@contoso.com'")
     expect(filter).toContain("ipAddress eq '203.0.113.10'")
     expect(filter).toContain('createdDateTime ge ')
+  })
+
+  it('includes SecurityAlert.Read.All in canonical Graph permissions and supports async token cache invalidation', async () => {
+    expect(
+      POCKET365_GRAPH_PERMISSIONS.some(
+        (p) => p.permission === 'SecurityAlert.Read.All',
+      ),
+    ).toBe(true)
+
+    let callCount = 0
+    const tokenFetch = vi.fn<typeof fetch>().mockImplementation(async () => {
+      callCount++
+      return new Response(
+        JSON.stringify({ access_token: `tok-${callCount}`, expires_in: 3600 }),
+        { status: 200 },
+      )
+    })
+
+    const provider = new GraphTokenProvider(tokenFetch)
+    expect(await provider.getAccessToken()).toBe('tok-1')
+    expect(await provider.getAccessToken()).toBe('tok-1')
+    await provider.invalidateAsync()
+    expect(await provider.getAccessToken()).toBe('tok-2')
+    expect(tokenFetch).toHaveBeenCalledTimes(2)
   })
 })

@@ -319,7 +319,14 @@ export const POCKET365_GRAPH_PERMISSIONS: GraphPermissionRequirement[] = [
     permission: 'SecurityEvents.Read.All',
     module: 'Secure Score & Alerts',
     access: 'read',
-    purpose: 'Read Microsoft Secure Score and security alerts.',
+    purpose: 'Read Microsoft Secure Score and security events.',
+  },
+  {
+    permission: 'SecurityAlert.Read.All',
+    module: 'Security Alerts (v2)',
+    access: 'read',
+    purpose:
+      'Read Microsoft Defender / Graph Security Alerts v2 for Posture and Executive Reports.',
   },
   {
     permission: 'Policy.ReadWrite.ConditionalAccess',

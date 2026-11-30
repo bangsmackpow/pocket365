@@ -5,7 +5,10 @@ import { getActivePlan } from '~/server/billing/entitlements'
 import { getDb } from '~/server/db'
 import { recordAuditLog } from '~/server/db/audit'
 import { managedTenants, oidcStates } from '~/server/db/schema'
-import { getGraphClient } from '~/server/graph/client'
+import {
+  getGraphClient,
+  invalidateTenantGraphTokenCache,
+} from '~/server/graph/client'
 import { buildCanonicalUrl, getClientIp } from '~/server/http/proxy'
 import { DEFAULT_ORG_ID } from '~/server/orgs/service'
 import {
@@ -219,8 +222,9 @@ export async function handleTenantAdminConsentCallback(
     }
 
     let resolvedDisplayName = record.displayName
-    // Probe Microsoft Graph /organization to auto-populate tenant display name & primary domain
+    // Flush any cached KV token so newly consented roles take effect immediately, then probe /organization
     try {
+      await invalidateTenantGraphTokenCache(record.id, orgId)
       const client = await getGraphClient(record.id, orgId)
       const org = await client.getOrganization()
       if (org) {

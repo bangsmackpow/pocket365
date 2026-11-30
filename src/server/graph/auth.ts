@@ -124,6 +124,16 @@ export class GraphTokenProvider {
     }
   }
 
+  public async invalidateAsync(): Promise<void> {
+    this.cache = null
+    if (getCloudflareEnv().POCKET365_KV) {
+      const creds = await this.resolveCredentialsAsync()
+      if (creds.entraTenantId && creds.clientId) {
+        await kvDelete(this.getKvCacheKey(creds))
+      }
+    }
+  }
+
   public async getAccessToken(forceRefresh = false): Promise<string> {
     if (
       !forceRefresh &&

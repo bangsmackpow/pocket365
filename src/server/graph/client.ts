@@ -895,8 +895,8 @@ export class MicrosoftGraphClient {
     return res.value[0] ?? null
   }
 
-  public async getGrantedRoles(): Promise<string[]> {
-    const token = await this.tokenProvider.getAccessToken()
+  public async getGrantedRoles(forceRefresh = false): Promise<string[]> {
+    const token = await this.tokenProvider.getAccessToken(forceRefresh)
     const parts = token.split('.')
     if (parts.length < 2 || !parts[1]) return []
     try {
@@ -910,6 +910,10 @@ export class MicrosoftGraphClient {
     } catch {
       return []
     }
+  }
+
+  public async invalidateTokenCache(): Promise<void> {
+    await this.tokenProvider.invalidateAsync()
   }
 
   public async listSignInLogs(
@@ -1593,6 +1597,27 @@ export function evictTenantGraphClient(
 export function clearAllTenantGraphClients(): void {
   tenantClients.clear()
   defaultClient = null
+}
+
+/**
+ * Clears both in-memory client caches and Cloudflare KV-cached OAuth tokens
+ * so newly granted Entra Admin Consent roles take effect immediately.
+ */
+export async function invalidateTenantGraphTokenCache(
+  explicitManagedTenantId?: string,
+  explicitOrgId?: string,
+): Promise<void> {
+  try {
+    const client = await getGraphClient(explicitManagedTenantId, explicitOrgId)
+    await client.invalidateTokenCache()
+  } catch {
+    // Ignore if credentials are not configured yet
+  }
+  if (explicitManagedTenantId) {
+    evictTenantGraphClient(explicitManagedTenantId, explicitOrgId)
+  } else {
+    clearAllTenantGraphClients()
+  }
 }
 
 /**

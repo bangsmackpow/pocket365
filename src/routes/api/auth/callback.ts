@@ -10,7 +10,10 @@ import {
 import { getConfig } from '~/server/config'
 import { recordAuditLog } from '~/server/db/audit'
 import type { UserRole } from '~/server/db/schema'
-import { getGraphClient } from '~/server/graph/client'
+import {
+  getGraphClient,
+  invalidateTenantGraphTokenCache,
+} from '~/server/graph/client'
 import {
   buildCanonicalUrl,
   getClientIp,
@@ -68,6 +71,7 @@ export const Route = createFileRoute('/api/auth/callback')({
         }
 
         if (url.searchParams.get('admin_consent') === 'True') {
+          await invalidateTenantGraphTokenCache().catch(() => {})
           return redirectWithClearOidc('/admin?consented=true', request)
         }
 

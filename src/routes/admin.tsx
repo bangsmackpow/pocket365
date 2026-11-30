@@ -20,7 +20,10 @@ import {
   getDashboardDataFn,
   updateRuntimeSettingsFn,
 } from '~/server/functions/dashboard'
-import { getGraphPermissionsStatusFn } from '~/server/functions/signins'
+import {
+  getGraphPermissionsStatusFn,
+  refreshGraphTokenCacheFn,
+} from '~/server/functions/signins'
 
 export const Route = createFileRoute('/admin')({
   beforeLoad: ({ context, location }) => {
@@ -87,6 +90,24 @@ function AdminPage() {
     onError: (err) => {
       setSaveMessage(
         err instanceof Error ? err.message : 'Failed to save settings.',
+      )
+    },
+  })
+
+  const refreshTokenMutation = useMutation({
+    mutationFn: () => refreshGraphTokenCacheFn(),
+    onSuccess: (res) => {
+      setSaveMessage(
+        `Refreshed Graph token cache — detected ${res.grantedCount} granted permission(s).`,
+      )
+      queryClient.invalidateQueries({ queryKey: ['graph-permissions'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    },
+    onError: (err) => {
+      setSaveMessage(
+        err instanceof Error
+          ? err.message
+          : 'Failed to refresh Graph token cache.',
       )
     },
   })
@@ -222,10 +243,27 @@ function AdminPage() {
                 Evaluated against the active App-Only client credentials token in Entra ID.
               </p>
             </div>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-800">
-              {permsQuery.data.requirements.filter((r) => r.granted).length} /{' '}
-              {permsQuery.data.requirements.length} Granted
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={refreshTokenMutation.isPending}
+                  onClick={() => refreshTokenMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${refreshTokenMutation.isPending ? 'animate-spin' : ''}`}
+                  />
+                  {refreshTokenMutation.isPending
+                    ? 'Refreshing Token...'
+                    : 'Refresh Token Cache'}
+                </button>
+              )}
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-800">
+                {permsQuery.data.requirements.filter((r) => r.granted).length} /{' '}
+                {permsQuery.data.requirements.length} Granted
+              </span>
+            </div>
           </div>
 
           {/* Admin Consent Alert & 1-Click Action */}

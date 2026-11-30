@@ -1,8 +1,15 @@
 import { createServerFn } from '@tanstack/react-start'
+import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
-import { requireSession } from '~/server/auth/guards'
+import { requireRole, requireSession } from '~/server/auth/guards'
 import { getConfig } from '~/server/config'
-import { getGraphClient, type GraphSignIn } from '~/server/graph/client'
+import { recordAuditLog } from '~/server/db/audit'
+import {
+  getGraphClient,
+  invalidateTenantGraphTokenCache,
+  type GraphSignIn,
+} from '~/server/graph/client'
+import { getClientIp } from '~/server/http/proxy'
 import {
   classifyGraphError,
   diagnoseSignInError,
@@ -236,5 +243,35 @@ export const getGraphPermissionsStatusFn = createServerFn({
         granted: false,
       })),
     }
+  }
+})
+
+export const refreshGraphTokenCacheFn = createServerFn({
+  method: 'POST',
+}).handler(async () => {
+  const session = await requireRole(
+    'admin',
+    undefined,
+    'graph.refresh_token_cache',
+  )
+  await invalidateTenantGraphTokenCache()
+  const graph = await getGraphClient()
+  const grantedRoles = await graph.getGrantedRoles(true)
+
+  await recordAuditLog({
+    organizationId: session.organizationId,
+    actorOid: session.oid,
+    actorUpn: session.upn,
+    actorRole: session.role,
+    action: 'graph.refresh_token_cache',
+    target: 'graph_token_cache',
+    status: 'success',
+    details: { grantedCount: grantedRoles.length },
+    ipAddress: getClientIp(getRequest()),
+  })
+
+  return {
+    ok: true,
+    grantedCount: grantedRoles.length,
   }
 })

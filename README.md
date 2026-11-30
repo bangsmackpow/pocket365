@@ -48,7 +48,7 @@ Grant Microsoft Graph **Application permissions** and click **Grant admin consen
 - `AuditLog.Read.All`, `UserAuthenticationMethod.ReadWrite.All`, `RoleManagement.ReadWrite.Directory`
 - `Policy.Read.All`, `Policy.ReadWrite.Authorization`, `Policy.ReadWrite.SecurityDefaults`, `Policy.ReadWrite.ConsentRequest`, `Policy.ReadWrite.AuthenticationMethod`
 - `SharePointTenantSettings.ReadWrite.All`, `Application.Read.All`, `DelegatedPermissionGrant.ReadWrite.All`
-- `MailboxSettings.ReadWrite`, `Mail.ReadWrite`, `SecurityEvents.Read.All`
+- `MailboxSettings.ReadWrite`, `Mail.ReadWrite`, `SecurityEvents.Read.All`, `SecurityAlert.Read.All`
 - *(Optional P1/P2/Intune)* `Policy.ReadWrite.ConditionalAccess`, `DeviceManagementManagedDevices.ReadWrite.All`, `BitlockerKey.Read.All`, `IdentityRiskyUser.ReadWrite.All`
 
 Authenticate using either an **X.509 Certificate** (`GRAPH_CERT_THUMBPRINT` + `GRAPH_CERT_PRIVATE_KEY` secret — recommended) or a **Client Secret** (`GRAPH_CLIENT_SECRET`).
