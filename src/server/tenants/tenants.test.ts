@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSession } from '~/server/auth/session'
 import { resetConfigCache } from '~/server/config'
 import { getDb } from '~/server/db'
-import { tenantAccess } from '~/server/db/schema'
+import { organizations, tenantAccess } from '~/server/db/schema'
 import { closeTestDb, initDbForTesting } from '~/server/db/test-d1'
 import { GraphTokenProvider } from '~/server/graph/auth'
 import { clearAllTenantGraphClients } from '~/server/graph/client'
@@ -168,5 +168,83 @@ describe('Phase 4 Multi-Tenant Isolation, Encryption & Access Scoping', () => {
       activeTenantId: custA.id,
     })
     expect(active?.id).toBe(custA.id)
+  })
+
+  it('adopts a legacy default-org tenant row when provisioning a SaaS organization', async () => {
+    const legacy = await ensurePrimaryTenantSeeded()
+    expect(legacy?.organizationId).toBe('default')
+    expect(legacy?.entraTenantId).toBe(PRIMARY_TENANT)
+    expect(legacy?.connectionMode).toBe('env_primary')
+
+    const orgId = 'org_legacy_adopt'
+    const now = Date.now()
+    await getDb()
+      .insert(organizations)
+      .values({
+        id: orgId,
+        name: 'builtnetworks.com Organization',
+        slug: 'builtnetworks-com',
+        homeEntraTenantId: PRIMARY_TENANT,
+        ownerUpn: 'curtis@builtnetworks.com',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run()
+
+    const adopted = await ensurePrimaryTenantSeeded(orgId)
+    expect(adopted).not.toBeNull()
+    expect(adopted?.id).toBe(legacy?.id)
+    expect(adopted?.organizationId).toBe(orgId)
+    expect(adopted?.connectionMode).toBe('admin_consent')
+    expect(adopted?.displayName).toBe('builtnetworks.com Organization')
+    expect(adopted?.primaryDomain).toBe('builtnetworks.com')
+  })
+
+  it('allows the same entra_tenant_id across distinct organizations', async () => {
+    const now = Date.now()
+    const db = getDb()
+    await db
+      .insert(organizations)
+      .values([
+        {
+          id: 'org_a',
+          name: 'Org A',
+          slug: 'org-a',
+          homeEntraTenantId: CUSTOMER_TENANT_A,
+          ownerUpn: 'admin@orga.com',
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'org_b',
+          name: 'Org B',
+          slug: 'org-b',
+          homeEntraTenantId: CUSTOMER_TENANT_B,
+          ownerUpn: 'admin@orgb.com',
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
+      .run()
+
+    const recA = await createManagedTenantRecord({
+      organizationId: 'org_a',
+      entraTenantId: CUSTOMER_TENANT_A,
+      displayName: 'Shared Tenant In A',
+      connectionMode: 'admin_consent',
+      createdBy: 'admin@orga.com',
+    })
+    const recB = await createManagedTenantRecord({
+      organizationId: 'org_b',
+      entraTenantId: CUSTOMER_TENANT_A,
+      displayName: 'Shared Tenant In B',
+      connectionMode: 'admin_consent',
+      createdBy: 'admin@orgb.com',
+    })
+
+    expect(recA.organizationId).toBe('org_a')
+    expect(recB.organizationId).toBe('org_b')
+    expect(recA.entraTenantId).toBe(CUSTOMER_TENANT_A)
+    expect(recB.entraTenantId).toBe(CUSTOMER_TENANT_A)
   })
 })

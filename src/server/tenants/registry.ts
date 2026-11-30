@@ -77,6 +77,73 @@ export async function ensurePrimaryTenantSeeded(
       ? org.ownerUpn.split('@')[1]
       : ''
     const now = Date.now()
+
+    // Adopt any legacy row created under DEFAULT_ORG_ID (e.g. before SaaS org provisioning)
+    // so an existing entra_tenant_id row is re-homed instead of colliding on UNIQUE constraints.
+    const legacyDefault = await db
+      .select()
+      .from(managedTenants)
+      .where(
+        and(
+          eq(managedTenants.organizationId, DEFAULT_ORG_ID),
+          eq(managedTenants.entraTenantId, org.homeEntraTenantId),
+        ),
+      )
+      .get()
+
+    if (legacyDefault) {
+      const nextDisplayName =
+        legacyDefault.displayName && legacyDefault.displayName !== 'Primary Tenant'
+          ? legacyDefault.displayName
+          : org.name || (domainPart ? domainPart : `Tenant ${org.homeEntraTenantId.slice(0, 8)}`)
+      const nextPrimaryDomain = legacyDefault.primaryDomain || domainPart || ''
+      const nextConnectionMode: TenantConnectionMode =
+        legacyDefault.connectionMode === 'env_primary'
+          ? 'admin_consent'
+          : legacyDefault.connectionMode
+      const nextClientId = legacyDefault.clientId || defaultClientId
+
+      await db
+        .update(managedTenants)
+        .set({
+          organizationId,
+          displayName: nextDisplayName,
+          primaryDomain: nextPrimaryDomain,
+          connectionMode: nextConnectionMode,
+          clientId: nextClientId,
+          isPrimary: 1,
+          updatedAt: now,
+        })
+        .where(eq(managedTenants.id, legacyDefault.id))
+        .run()
+
+      await db
+        .update(tenantAccess)
+        .set({ organizationId })
+        .where(
+          and(
+            eq(tenantAccess.managedTenantId, legacyDefault.id),
+            eq(tenantAccess.organizationId, DEFAULT_ORG_ID),
+          ),
+        )
+        .run()
+
+      console.info(
+        `[Pocket365 Tenants] Adopted legacy default-org tenant row ${legacyDefault.id} (entraTenantId=${org.homeEntraTenantId}) into organization ${organizationId}`,
+      )
+
+      return {
+        ...legacyDefault,
+        organizationId,
+        displayName: nextDisplayName,
+        primaryDomain: nextPrimaryDomain,
+        connectionMode: nextConnectionMode,
+        clientId: nextClientId,
+        isPrimary: 1,
+        updatedAt: now,
+      }
+    }
+
     const row: ManagedTenantRow = {
       id: crypto.randomUUID(),
       organizationId,
@@ -98,8 +165,26 @@ export async function ensurePrimaryTenantSeeded(
       createdAt: now,
       updatedAt: now,
     }
-    await db.insert(managedTenants).values(row).run()
-    return row
+    try {
+      await db.insert(managedTenants).values(row).run()
+      return row
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (/UNIQUE/i.test(msg)) {
+        const raced = await db
+          .select()
+          .from(managedTenants)
+          .where(
+            and(
+              eq(managedTenants.organizationId, organizationId),
+              eq(managedTenants.entraTenantId, org.homeEntraTenantId),
+            ),
+          )
+          .get()
+        if (raced) return raced
+      }
+      throw err
+    }
   }
 
   const primaryTenantId = cfg.entraTenantId || effective.entraTenantId

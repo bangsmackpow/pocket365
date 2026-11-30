@@ -1,4 +1,10 @@
-import { integer, sqliteTable, text, index } from 'drizzle-orm/sqlite-core'
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core'
 
 export type UserRole =
   | 'owner'
@@ -272,7 +278,7 @@ export const managedTenants = sqliteTable(
   {
     id: text('id').primaryKey(),
     organizationId: text('organization_id').notNull().default('default'),
-    entraTenantId: text('entra_tenant_id').notNull().unique(),
+    entraTenantId: text('entra_tenant_id').notNull(),
     displayName: text('display_name').notNull(),
     primaryDomain: text('primary_domain').notNull().default(''),
     connectionMode: text('connection_mode')
@@ -294,7 +300,7 @@ export const managedTenants = sqliteTable(
   },
   (table) => [
     index('idx_managed_tenants_entra_id').on(table.entraTenantId),
-    index('idx_managed_tenants_org').on(
+    uniqueIndex('idx_managed_tenants_org_entra_unique').on(
       table.organizationId,
       table.entraTenantId,
     ),
