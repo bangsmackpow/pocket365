@@ -516,7 +516,7 @@ export async function createAdminConsentRequestUrl(
     })
     .run()
 
-  const redirectUri = buildCanonicalUrl('/api/tenants/consent-callback', request)
+  const redirectUri = buildCanonicalUrl('/api/auth/callback', request)
   const params = new URLSearchParams({
     client_id: clientId,
     state,

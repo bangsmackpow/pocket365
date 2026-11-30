@@ -21,6 +21,7 @@ import {
   findOrCreateOrgForEntraTenant,
 } from '~/server/orgs/service'
 import { ensurePrimaryTenantSeeded } from '~/server/tenants/registry'
+import { handleTenantAdminConsentCallback } from '~/server/tenants/consent-handler'
 import {
   getEffectiveConfigReadiness,
   getEffectiveEntraConfig,
@@ -40,6 +41,11 @@ export const Route = createFileRoute('/api/auth/callback')({
     handlers: {
       GET: async ({ request }) => {
         const url = new URL(request.url)
+        const stateParam = url.searchParams.get('state') ?? ''
+        if (stateParam.startsWith('consent_')) {
+          return handleTenantAdminConsentCallback(request)
+        }
+
         const errorParam = url.searchParams.get('error')
         const errorDesc = url.searchParams.get('error_description')
         const ipAddress = getClientIp(request)

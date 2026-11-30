@@ -10,6 +10,7 @@ import { clearAllTenantGraphClients } from '~/server/graph/client'
 import { isEncryptedValue } from '~/server/security/crypto'
 import {
   canAccessTenant,
+  createAdminConsentRequestUrl,
   createManagedTenantRecord,
   ensurePrimaryTenantSeeded,
   listAccessibleTenants,
@@ -17,6 +18,7 @@ import {
   resolveTenantGraphCredentials,
   setSessionActiveTenant,
 } from './registry'
+import { handleTenantAdminConsentCallback } from './consent-handler'
 
 const PRIMARY_TENANT = '11111111-1111-1111-1111-111111111111'
 const CUSTOMER_TENANT_A = '22222222-2222-2222-2222-222222222222'
@@ -246,5 +248,49 @@ describe('Phase 4 Multi-Tenant Isolation, Encryption & Access Scoping', () => {
     expect(recB.organizationId).toBe('org_b')
     expect(recA.entraTenantId).toBe(CUSTOMER_TENANT_A)
     expect(recB.entraTenantId).toBe(CUSTOMER_TENANT_A)
+  })
+
+  it('uses /api/auth/callback for admin consent and onboards external customer admins without a session', async () => {
+    const now = Date.now()
+    const orgId = 'org_msp_consent'
+    await getDb()
+      .insert(organizations)
+      .values({
+        id: orgId,
+        name: 'MSP Org',
+        slug: 'msp-org',
+        homeEntraTenantId: PRIMARY_TENANT,
+        ownerUpn: 'owner@msp.com',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run()
+
+    const { consentUrl, state } = await createAdminConsentRequestUrl(
+      'owner@msp.com',
+      undefined,
+      orgId,
+    )
+    expect(state.startsWith('consent_')).toBe(true)
+
+    const parsed = new URL(consentUrl)
+    expect(parsed.searchParams.get('redirect_uri')).toMatch(
+      /\/api\/auth\/callback$/,
+    )
+
+    // Simulate external customer Global Admin clicking the emailed link (no session cookie)
+    const callbackUrl = `https://pocket365.builtbyvets.app/api/auth/callback?admin_consent=True&tenant=${CUSTOMER_TENANT_A}&state=${encodeURIComponent(state)}`
+    const res = await handleTenantAdminConsentCallback(new Request(callbackUrl))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('text/html')
+
+    const body = await res.text()
+    expect(body).toContain('Microsoft 365 Tenant Connected')
+
+    // Replaying the consumed single-use state fails
+    const replay = await handleTenantAdminConsentCallback(
+      new Request(callbackUrl),
+    )
+    expect(replay.status).toBe(400)
   })
 })
