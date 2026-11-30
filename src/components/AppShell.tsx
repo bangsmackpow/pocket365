@@ -8,6 +8,8 @@ import {
   ClipboardCheck,
   CreditCard,
   Crown,
+  FileText,
+  Gift,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -17,6 +19,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   UserMinus,
   UserPlus,
   Users,
@@ -55,9 +58,12 @@ interface AppShellProps {
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/tenants', label: 'Tenants (MSP)', icon: Building2 },
+  { to: '/reports', label: 'Executive Reports', icon: FileText },
   { to: '/signins', label: 'Sign-in Logs', icon: KeyRound },
   { to: '/mfa', label: 'MFA Coverage', icon: ShieldAlert },
   { to: '/cis', label: 'CIS Benchmarks', icon: ClipboardCheck },
+  { to: '/copilot', label: 'AI & Copilot', icon: Sparkles },
+  { to: '/licenses', label: 'Free Licenses', icon: Gift },
   { to: '/roles', label: 'Privileged Roles', icon: Crown },
   { to: '/users', label: 'Users', icon: Users },
   { to: '/onboarding', label: 'Onboarding', icon: UserPlus },
@@ -113,7 +119,7 @@ export function AppShell({
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       {/* Sidebar */}
-      <aside className="w-64 shrink-0 bg-slate-950 text-slate-100 flex flex-col border-r border-slate-800">
+      <aside className="w-64 shrink-0 bg-slate-950 text-slate-100 flex flex-col border-r border-slate-800 print:hidden">
         <div className="px-5 py-5 border-b border-slate-800 space-y-3">
           <Link to="/" className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-lg bg-indigo-600 flex items-center justify-center shadow-sm">

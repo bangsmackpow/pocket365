@@ -225,6 +225,14 @@ export function DashboardPage() {
           </button>
 
           <Link
+            to="/reports"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer shadow-2xs"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Executive Report
+          </Link>
+
+          <Link
             to="/admin"
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-2xs"
           >
@@ -373,7 +381,7 @@ export function DashboardPage() {
           </div>
           <div className="mt-2 text-xs text-slate-500 flex items-center justify-between">
             <span>Unassigned Seats: <strong className="text-slate-800">{data.license.unassignedCount}</strong></span>
-            <Link to="/cleanup" className="text-indigo-600 hover:underline font-medium">Reclaim →</Link>
+            <Link to="/licenses" className="text-indigo-600 hover:underline font-medium">Free $0 &amp; Reclaim →</Link>
           </div>
         </div>
 
