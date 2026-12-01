@@ -5,6 +5,10 @@ import { requireRole, requireSession } from '~/server/auth/guards'
 import { recordAuditLog } from '~/server/db/audit'
 import { getRuntimeSettings } from '~/server/db/settings'
 import { getGraphClient } from '~/server/graph/client'
+import {
+  analyzeGroupsGovernance,
+  type GroupsGovernanceAuditResult,
+} from '~/server/graph/groups-governance'
 import { enqueueJob } from '~/server/graph/jobs'
 import { getClientIp } from '~/server/http/proxy'
 
@@ -173,3 +177,12 @@ export const enqueueBulkGroupMembersFn = createServerFn({ method: 'POST' })
     })
     return { job }
   })
+
+export const getGroupsGovernanceAuditFn = createServerFn({
+  method: 'GET',
+}).handler(async (): Promise<GroupsGovernanceAuditResult> => {
+  await requireSession()
+  const graph = await getGraphClient()
+  const { groups, ownersExpanded } = await graph.listGroupsForGovernanceAudit(200)
+  return analyzeGroupsGovernance(groups, ownersExpanded)
+})

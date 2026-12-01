@@ -1,18 +1,30 @@
-import { useMutation } from '@tanstack/react-query'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { createFileRoute, Link, redirect } from '@tanstack/react-router'
 import {
   AlertTriangle,
   Archive,
+  CalendarClock,
   CheckCircle2,
   Download,
   FileText,
+  Play,
   Printer,
+  Save,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react'
-import { useState } from 'react'
-import { generateExecutiveReportFn } from '~/server/functions/reports'
+import { useEffect, useState } from 'react'
+import {
+  generateExecutiveReportFn,
+  getReportScheduleFn,
+  runScheduledReportNowFn,
+  saveReportScheduleFn,
+} from '~/server/functions/reports'
+import {
+  DEFAULT_REPORT_SCHEDULE,
+  type ReportScheduleConfig,
+} from '~/server/graph/report-schedule-types'
 
 export const Route = createFileRoute('/reports')({
   beforeLoad: ({ context, location }) => {
@@ -32,12 +44,86 @@ export const Route = createFileRoute('/reports')({
 function ExecutiveReportsPage() {
   const { auth } = Route.useRouteContext()
   const isAdmin = auth.user?.role === 'admin' || auth.user?.role === 'owner'
+  const queryClient = useQueryClient()
 
   const [includeTechnicalAppendix, setIncludeTechnicalAppendix] = useState(true)
   const [includePassedControls, setIncludePassedControls] = useState(false)
   const [frameworkFocus, setFrameworkFocus] = useState<'unified' | 'cis' | 'nist'>('unified')
   const [preparedFor, setPreparedFor] = useState('')
   const [archiveToR2, setArchiveToR2] = useState(false)
+
+  const [scheduleForm, setScheduleForm] = useState<ReportScheduleConfig>(() => ({
+    ...DEFAULT_REPORT_SCHEDULE,
+  }))
+  const [scheduleNotice, setScheduleNotice] = useState<{
+    type: 'success' | 'error'
+    text: string
+  } | null>(null)
+
+  const scheduleQuery = useQuery({
+    queryKey: ['report-schedule'],
+    queryFn: () => getReportScheduleFn(),
+  })
+
+  useEffect(() => {
+    if (scheduleQuery.data) {
+      setScheduleForm(scheduleQuery.data)
+    }
+  }, [scheduleQuery.data])
+
+  const saveScheduleMutation = useMutation({
+    mutationFn: () =>
+      saveReportScheduleFn({
+        data: {
+          enabled: scheduleForm.enabled,
+          frequency: scheduleForm.frequency,
+          dayOfWeek: scheduleForm.dayOfWeek,
+          dayOfMonth: scheduleForm.dayOfMonth,
+          hourUtc: scheduleForm.hourUtc,
+          frameworkFocus: scheduleForm.frameworkFocus,
+          includeTechnicalAppendix: scheduleForm.includeTechnicalAppendix,
+          includePassedControls: scheduleForm.includePassedControls,
+          preparedFor: scheduleForm.preparedFor,
+          archiveToR2: scheduleForm.archiveToR2,
+        },
+      }),
+    onSuccess: (saved) => {
+      setScheduleForm(saved)
+      setScheduleNotice({
+        type: 'success',
+        text: saved.enabled
+          ? `Recurring ${saved.frequency} executive report schedule saved.`
+          : 'Recurring report schedule paused.',
+      })
+      queryClient.invalidateQueries({ queryKey: ['report-schedule'] })
+    },
+    onError: (err) => {
+      setScheduleNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to save schedule.',
+      })
+    },
+  })
+
+  const runScheduleNowMutation = useMutation({
+    mutationFn: () => runScheduledReportNowFn(),
+    onSuccess: (res) => {
+      setScheduleForm(res.schedule)
+      setScheduleNotice({
+        type: res.ok ? 'success' : 'error',
+        text: res.ok
+          ? `Report dispatched (${res.deliveredWebhooks} webhook(s)). ${res.summary}`
+          : `Report execution failed: ${res.summary}`,
+      })
+      queryClient.invalidateQueries({ queryKey: ['report-schedule'] })
+    },
+    onError: (err) => {
+      setScheduleNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to run report.',
+      })
+    },
+  })
 
   const generateMutation = useMutation({
     mutationFn: () =>
@@ -238,6 +324,239 @@ function ExecutiveReportsPage() {
               : 'Failed to generate executive report.'}
           </div>
         )}
+      </section>
+
+      {/* Scheduled Recurring Delivery (AdminDroid Parity) */}
+      <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4 print:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-indigo-600" />
+              Scheduled Recurring Delivery (Weekly / Monthly)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Automatically generate executive posture snapshots via Cloudflare
+              Cron, archive to R2, and send executive summaries to your enabled
+              webhooks on{' '}
+              <Link to="/alerts" className="text-indigo-600 underline">
+                Alerts
+              </Link>
+              .
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!isAdmin}
+              checked={scheduleForm.enabled}
+              onChange={(e) =>
+                setScheduleForm((prev) => ({
+                  ...prev,
+                  enabled: e.target.checked,
+                }))
+              }
+              className="rounded border-slate-300 text-indigo-600"
+            />
+            Enable Recurring Schedule
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="space-y-1">
+            <label className="font-semibold text-slate-700">Frequency</label>
+            <select
+              disabled={!isAdmin}
+              value={scheduleForm.frequency}
+              onChange={(e) =>
+                setScheduleForm((prev) => ({
+                  ...prev,
+                  frequency: e.target.value as 'weekly' | 'monthly',
+                }))
+              }
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </div>
+
+          {scheduleForm.frequency === 'weekly' ? (
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">
+                Day of Week (UTC)
+              </label>
+              <select
+                disabled={!isAdmin}
+                value={scheduleForm.dayOfWeek}
+                onChange={(e) =>
+                  setScheduleForm((prev) => ({
+                    ...prev,
+                    dayOfWeek: Number(e.target.value),
+                  }))
+                }
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value={0}>Sunday</option>
+                <option value={1}>Monday</option>
+                <option value={2}>Tuesday</option>
+                <option value={3}>Wednesday</option>
+                <option value={4}>Thursday</option>
+                <option value={5}>Friday</option>
+                <option value={6}>Saturday</option>
+              </select>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700">
+                Day of Month (1–28)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={28}
+                disabled={!isAdmin}
+                value={scheduleForm.dayOfMonth}
+                onChange={(e) =>
+                  setScheduleForm((prev) => ({
+                    ...prev,
+                    dayOfMonth: Number(e.target.value) || 1,
+                  }))
+                }
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <label className="font-semibold text-slate-700">
+              Delivery Hour (UTC)
+            </label>
+            <select
+              disabled={!isAdmin}
+              value={scheduleForm.hourUtc}
+              onChange={(e) =>
+                setScheduleForm((prev) => ({
+                  ...prev,
+                  hourUtc: Number(e.target.value),
+                }))
+              }
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              {Array.from({ length: 24 }, (_, hr) => (
+                <option key={hr} value={hr}>
+                  {String(hr).padStart(2, '0')}:00 UTC
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-semibold text-slate-700">Framework</label>
+            <select
+              disabled={!isAdmin}
+              value={scheduleForm.frameworkFocus}
+              onChange={(e) =>
+                setScheduleForm((prev) => ({
+                  ...prev,
+                  frameworkFocus: e.target.value as 'unified' | 'cis' | 'nist',
+                }))
+              }
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="unified">Unified</option>
+              <option value="cis">CIS M365</option>
+              <option value="nist">NIST</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!isAdmin}
+              checked={scheduleForm.includeTechnicalAppendix}
+              onChange={(e) =>
+                setScheduleForm((prev) => ({
+                  ...prev,
+                  includeTechnicalAppendix: e.target.checked,
+                }))
+              }
+              className="rounded border-slate-300"
+            />
+            Include Technical Appendix
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!isAdmin}
+              checked={scheduleForm.archiveToR2}
+              onChange={(e) =>
+                setScheduleForm((prev) => ({
+                  ...prev,
+                  archiveToR2: e.target.checked,
+                }))
+              }
+              className="rounded border-slate-300"
+            />
+            Archive HTML Snapshot to Cloudflare R2
+          </label>
+        </div>
+
+        {scheduleNotice && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+              scheduleNotice.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            {scheduleNotice.text}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <div className="text-xs text-slate-500">
+            {scheduleForm.lastRunAt ? (
+              <span>
+                Last run:{' '}
+                <strong>
+                  {new Date(scheduleForm.lastRunAt).toLocaleString()}
+                </strong>{' '}
+                ({scheduleForm.lastRunStatus || 'done'})
+                {scheduleForm.lastRunSummary
+                  ? ` — ${scheduleForm.lastRunSummary}`
+                  : ''}
+              </span>
+            ) : (
+              'No scheduled execution recorded yet.'
+            )}
+          </div>
+          {isAdmin && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={runScheduleNowMutation.isPending}
+                onClick={() => runScheduleNowMutation.mutate()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {runScheduleNowMutation.isPending
+                  ? 'Sending Now...'
+                  : 'Run Scheduled Report Now'}
+              </button>
+              <button
+                type="button"
+                disabled={saveScheduleMutation.isPending}
+                onClick={() => saveScheduleMutation.mutate()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saveScheduleMutation.isPending ? 'Saving...' : 'Save Schedule'}
+              </button>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Rendered Report View */}

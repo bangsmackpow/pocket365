@@ -6,8 +6,11 @@ import {
 import { getGraphClient } from './client'
 import { auditDomainEmailAuth } from './dns-email-auth'
 
-export async function collectCisScan(managedTenantId?: string) {
-  const graph = await getGraphClient(managedTenantId)
+export async function collectCisScan(
+  managedTenantId?: string,
+  organizationId?: string,
+) {
+  const graph = await getGraphClient(managedTenantId, organizationId)
 
   const snapshot: CisTenantSnapshot = {
     authorizationPolicy: null,

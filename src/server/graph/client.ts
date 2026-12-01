@@ -77,6 +77,18 @@ export interface GraphGroup {
   createdDateTime?: string | null
 }
 
+export interface GraphGroupGovernanceOwner {
+  id: string
+  displayName?: string | null
+  userPrincipalName?: string | null
+}
+
+export interface GraphGroupGovernanceItem extends GraphGroup {
+  visibility?: string | null
+  resourceProvisioningOptions?: string[]
+  owners?: GraphGroupGovernanceOwner[]
+}
+
 export interface GraphGroupMember {
   id: string
   displayName: string
@@ -848,6 +860,29 @@ export class MicrosoftGraphClient {
     )
   }
 
+  public async listGroupsForGovernanceAudit(top = 200): Promise<{
+    groups: GraphGroupGovernanceItem[]
+    ownersExpanded: boolean
+  }> {
+    const clamped = Math.min(Math.max(top, 1), 999)
+    const select =
+      'id,displayName,description,mail,mailEnabled,securityEnabled,groupTypes,visibility,resourceProvisioningOptions,createdDateTime'
+    try {
+      const res = await this.request<{ value: GraphGroupGovernanceItem[] }>(
+        `/groups?$select=${select}&$expand=owners($select=id,displayName,userPrincipalName)&$top=${clamped}`,
+      )
+      return { groups: res.value ?? [], ownersExpanded: true }
+    } catch (err) {
+      if (err instanceof GraphApiError && (err.status === 400 || err.status === 403)) {
+        const res = await this.request<{ value: GraphGroupGovernanceItem[] }>(
+          `/groups?$select=${select}&$top=${clamped}`,
+        )
+        return { groups: res.value ?? [], ownersExpanded: false }
+      }
+      throw err
+    }
+  }
+
   public async listGroupMembers(groupId: string): Promise<GraphGroupMember[]> {
     const res = await this.request<{ value: GraphGroupMember[] }>(
       `/groups/${encodeURIComponent(groupId)}/members?$select=id,displayName,userPrincipalName,mail&$top=100`,
@@ -1322,6 +1357,18 @@ export class MicrosoftGraphClient {
       {
         method: 'PATCH',
         body: { state },
+      },
+    )
+  }
+
+  public async createConditionalAccessPolicy(
+    body: Record<string, unknown>,
+  ): Promise<GraphConditionalAccessPolicy> {
+    return this.request<GraphConditionalAccessPolicy>(
+      '/identity/conditionalAccess/policies',
+      {
+        method: 'POST',
+        body,
       },
     )
   }

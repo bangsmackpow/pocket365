@@ -61,6 +61,13 @@ This file documents the architecture, conventions, security invariants, and veri
   - Bulletproof fallback credential resolution hierarchy (`tenant.clientId` $\to$ `cfg.graphClientId` $\to$ `effective.graphClientId` $\to$ `cfg.oidcClientId` $\to$ `effective.oidcClientId`) ensuring client credentials never resolve as empty string.
   - Automatic D1 auto-healing of blank `clientId` in existing `managed_tenants` database rows on query load.
   - Structured edge observability (`[Pocket365 Graph Auth]`, `[Pocket365 Tenant Test]`) with real-time Microsoft Graph token acquisition & error diagnostic logging for Cloudflare Workers log stream (`wrangler tail`).
+- **Phase 8 (Complete):** Navigation reorganization + CIPP/AdminDroid parity suite:
+  - Collapsible 5-group sticky sidebar (`src/components/AppShell.tsx`) with `localStorage` persistence, quick menu filter, and responsive mobile drawer.
+  - Multi-Tenant Security Standards & Baseline Deployment (`/standards`, `src/server/graph/standards.ts`, `src/server/functions/standards.ts`) for dry-run drift matrix scans and 1-click hardened profile deployment across tenants.
+  - 1-Click Guided Offboarding Runbook & HTML/PDF Access Revocation Certificate (`/offboarding`, `src/server/graph/offboarding.ts`, `src/server/functions/offboarding.ts`).
+  - Conditional Access Policy Template Library in safe Report-Only mode (`/posture`, `src/server/graph/ca-templates.ts`).
+  - Scheduled Recurring Executive Reports via D1 `app_settings` & Cloudflare Cron (`/reports`, `src/server/graph/report-schedule.ts`).
+  - Teams & Groups Copilot Oversharing / Ownerless Audit (`/groups`, `src/server/graph/groups-governance.ts`).
 
 ---
 

@@ -18,6 +18,10 @@ import {
   type GraphSecurityAlert,
 } from '~/server/graph/client'
 import {
+  buildCaPolicyPayload,
+  type CaTemplateId,
+} from '~/server/graph/ca-templates'
+import {
   diffConditionalAccessSnapshots,
   type CaDriftSummary,
 } from '~/server/graph/insights-helpers'
@@ -440,6 +444,80 @@ export const runRiskyUserActionFn = createServerFn({ method: 'POST' })
         status: 'failure',
         details: {
           userId: data.userId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        ipAddress,
+      })
+      throw err
+    }
+  })
+
+const deployCaTemplateSchema = z.object({
+  templateId: z.enum([
+    'require_mfa_admins',
+    'require_mfa_all_users',
+    'block_legacy_auth',
+    'require_mfa_risky_signins',
+    'require_mfa_admin_portals',
+  ]),
+  excludeGroupId: z
+    .string()
+    .trim()
+    .max(64)
+    .optional(),
+})
+
+export const deployConditionalAccessTemplateFn = createServerFn({
+  method: 'POST',
+})
+  .validator((input: unknown) => deployCaTemplateSchema.parse(input))
+  .handler(async ({ data }) => {
+    const session = await requireRole('admin', undefined, 'ca.deploy_template')
+    await requireEntitlement('posture.ca_drift', session)
+    const ipAddress = getClientIp(getRequest())
+    const graph = await getGraphClient()
+
+    const payload = buildCaPolicyPayload(data.templateId as CaTemplateId, {
+      excludeGroupId: data.excludeGroupId || undefined,
+    })
+
+    try {
+      const created = await graph.createConditionalAccessPolicy(payload)
+      await recordAuditLog({
+        organizationId: session.organizationId,
+        actorOid: session.oid,
+        actorUpn: session.upn,
+        actorRole: session.role,
+        action: 'ca.deploy_template',
+        target: created.displayName,
+        status: 'success',
+        details: {
+          templateId: data.templateId,
+          policyId: created.id,
+          state: created.state,
+          hasBreakGlassExclusion: Boolean(data.excludeGroupId),
+        },
+        ipAddress,
+      })
+      return {
+        ok: true,
+        policy: {
+          id: created.id,
+          displayName: created.displayName,
+          state: created.state,
+        },
+      }
+    } catch (err) {
+      await recordAuditLog({
+        organizationId: session.organizationId,
+        actorOid: session.oid,
+        actorUpn: session.upn,
+        actorRole: session.role,
+        action: 'ca.deploy_template',
+        target: data.templateId,
+        status: 'failure',
+        details: {
+          templateId: data.templateId,
           error: err instanceof Error ? err.message : String(err),
         },
         ipAddress,

@@ -15,6 +15,7 @@ import {
 import { useState } from 'react'
 import {
   createCaSnapshotFn,
+  deployConditionalAccessTemplateFn,
   getConditionalAccessDataFn,
   getDevicesAndBitlockerFn,
   getSecureScoreAndAlertsFn,
@@ -24,6 +25,10 @@ import {
   runRiskyUserActionFn,
   setCaPolicyStateFn,
 } from '~/server/functions/posture'
+import {
+  CA_POLICY_TEMPLATES,
+  type CaTemplateId,
+} from '~/server/graph/ca-templates'
 import type { FriendlyGraphError } from '~/server/graph/signin-errors'
 
 export const Route = createFileRoute('/posture')({
@@ -50,6 +55,7 @@ function SecurityPosturePage() {
   const [snapshotLabel, setSnapshotLabel] = useState(
     `Baseline ${new Date().toISOString().slice(0, 10)}`,
   )
+  const [excludeGroupId, setExcludeGroupId] = useState('')
   const [revealedKey, setRevealedKey] = useState<{
     keyId: string
     deviceId: string | null
@@ -119,6 +125,32 @@ function SecurityPosturePage() {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to update CA policy.',
+      })
+    },
+  })
+
+  const deployTemplateMutation = useMutation({
+    mutationFn: (templateId: CaTemplateId) =>
+      deployConditionalAccessTemplateFn({
+        data: {
+          templateId,
+          excludeGroupId: excludeGroupId.trim() || undefined,
+        },
+      }),
+    onSuccess: (res) => {
+      setBanner({
+        type: 'success',
+        text: `Deployed "${res.policy.displayName}" in Report-Only mode.`,
+      })
+      queryClient.invalidateQueries({ queryKey: ['conditional-access'] })
+    },
+    onError: (err) => {
+      setBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Failed to deploy Conditional Access template.',
       })
     },
   })
@@ -511,6 +543,88 @@ function SecurityPosturePage() {
                   </div>
                 )}
               </div>
+
+              {/* CIPP-Style Conditional Access Policy Template Library */}
+              {isAdmin && (
+                <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <Shield className="h-4 w-4 text-indigo-600" />
+                        Conditional Access Policy Template Library
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Deploy Microsoft-recommended Conditional Access policies in{' '}
+                        <strong>Report-Only</strong> mode so you can verify impact
+                        before enforcing.
+                      </p>
+                    </div>
+                    <div className="w-full sm:w-72">
+                      <input
+                        type="text"
+                        value={excludeGroupId}
+                        onChange={(e) => setExcludeGroupId(e.target.value)}
+                        placeholder="Optional Break-Glass Group Object ID (UUID)"
+                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {CA_POLICY_TEMPLATES.map((tpl) => {
+                      const alreadyDeployed = caQuery.data.policies.some(
+                        (p) =>
+                          p.displayName.toLowerCase() ===
+                          tpl.displayName.toLowerCase(),
+                      )
+                      return (
+                        <div
+                          key={tpl.id}
+                          className="rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3 bg-slate-50/50"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900">
+                                {tpl.displayName}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                {tpl.recommendedBadge}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-600">
+                              {tpl.description}
+                            </p>
+                            <div className="text-[11px] font-mono text-indigo-700">
+                              {tpl.cisRef} • {tpl.category}
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                            <span className="text-[11px] text-slate-500">
+                              {alreadyDeployed
+                                ? 'Already present in tenant'
+                                : 'Deploys as Report-Only'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={deployTemplateMutation.isPending}
+                              onClick={() =>
+                                deployTemplateMutation.mutate(tpl.id)
+                              }
+                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white cursor-pointer"
+                            >
+                              {deployTemplateMutation.isPending
+                                ? 'Deploying...'
+                                : alreadyDeployed
+                                  ? 'Deploy Another Copy'
+                                  : 'Deploy Report-Only'}
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </section>
+              )}
             </>
           )}
         </div>
