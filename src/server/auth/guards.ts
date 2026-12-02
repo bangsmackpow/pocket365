@@ -86,6 +86,7 @@ export async function requireRole(
   if (!allowed) {
     safeSetStatus(403)
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -123,6 +124,7 @@ export async function requireCapability(
   if (!hasCapability(session.role, capability)) {
     safeSetStatus(403)
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,

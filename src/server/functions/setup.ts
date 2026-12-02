@@ -140,12 +140,14 @@ export const saveSetupConfigFn = createServerFn({ method: 'POST' })
     let actorUpn = 'setup:wizard'
     let actorOid = 'setup'
     let actorRole = 'owner'
+    let actorOrgId = 'default'
 
     if (!needsSetup) {
       const session = await requireRole('owner', req, 'setup.save_config')
       actorUpn = session.upn
       actorOid = session.oid
       actorRole = session.role
+      actorOrgId = session.organizationId
     } else if (!verifySetupBootstrapToken(data.bootstrapToken)) {
       throw new Error(
         'Invalid SETUP_BOOTSTRAP_TOKEN. Check your Cloudflare Worker secret and try again.',
@@ -188,6 +190,7 @@ export const saveSetupConfigFn = createServerFn({ method: 'POST' })
     clearAllTenantGraphClients()
 
     await recordAuditLog({
+      organizationId: actorOrgId,
       actorOid,
       actorUpn,
       actorRole,

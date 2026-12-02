@@ -17,9 +17,9 @@ const listUsersInputSchema = z.object({
 export const listUsersFn = createServerFn({ method: 'GET' })
   .validator((input: unknown) => listUsersInputSchema.parse(input ?? {}))
   .handler(async ({ data }) => {
-    await requireSession()
+    const session = await requireSession()
     const [settings, graph] = await Promise.all([
-      getRuntimeSettings(),
+      getRuntimeSettings(session.organizationId),
       getGraphClient(),
     ])
 
@@ -71,6 +71,7 @@ export const toggleUserAccountFn = createServerFn({ method: 'POST' })
     try {
       await graph.setUserAccountEnabled(data.userId, data.accountEnabled)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -84,6 +85,7 @@ export const toggleUserAccountFn = createServerFn({ method: 'POST' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -133,6 +135,7 @@ export const updateUserLicensesFn = createServerFn({ method: 'POST' })
         data.removeSkuIds,
       )
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -150,6 +153,7 @@ export const updateUserLicensesFn = createServerFn({ method: 'POST' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -178,6 +182,8 @@ export const enqueueBulkToggleUsersFn = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const session = await requireRole('admin', undefined, 'user.bulk_toggle_enabled')
     const job = await enqueueJob({
+      organizationId: session.organizationId,
+      managedTenantId: session.activeTenantId ?? null,
       type: 'user.bulk_toggle_enabled',
       payload: {
         userIds: data.userIds,
@@ -203,6 +209,8 @@ export const enqueueBulkAssignLicenseFn = createServerFn({ method: 'POST' })
       throw new Error('Select at least one SKU to assign or remove.')
     }
     const job = await enqueueJob({
+      organizationId: session.organizationId,
+      managedTenantId: session.activeTenantId ?? null,
       type: 'user.bulk_assign_license',
       payload: {
         userIds: data.userIds,
@@ -252,6 +260,7 @@ export const createUserFn = createServerFn({ method: 'POST' })
       })
 
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -270,6 +279,7 @@ export const createUserFn = createServerFn({ method: 'POST' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,

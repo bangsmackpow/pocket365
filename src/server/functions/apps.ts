@@ -91,6 +91,7 @@ export const revokeOAuthGrantFn = createServerFn({ method: 'POST' })
     try {
       await graph.deleteOAuth2PermissionGrant(data.grantId)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -103,6 +104,7 @@ export const revokeOAuthGrantFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,

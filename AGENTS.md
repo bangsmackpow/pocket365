@@ -68,6 +68,12 @@ This file documents the architecture, conventions, security invariants, and veri
   - Conditional Access Policy Template Library in safe Report-Only mode (`/posture`, `src/server/graph/ca-templates.ts`).
   - Scheduled Recurring Executive Reports via D1 `app_settings` & Cloudflare Cron (`/reports`, `src/server/graph/report-schedule.ts`).
   - Teams & Groups Copilot Oversharing / Ownerless Audit (`/groups`, `src/server/graph/groups-governance.ts`).
+- **Phase 9 (Complete):** Pre-Production Security, Multi-Org Isolation & High-Concurrency Platform Hardening:
+  - D1 migration `0008_phase9_isolation_and_snapshots` adding `managed_tenant_id` scoping to `jobs`, `cis_snapshots`, and `policy_snapshots`, plus `tenant_posture_snapshots` for snapshot-first Dashboard loading.
+  - Strict `organizationId` isolation across `audit_logs`, `jobs` (enqueue, execution, and retry checks), `app_settings` (`org:<orgId>:runtime.*` per-org keys), `alerts/engine.ts` multi-org Cron/Queue sweeps, and `getLatestBecSweepFn`.
+  - Two-tier tenant-isolated Graph read cache (`src/server/cf/cache.ts`, L1 isolate memory + L2 `POCKET365_KV`), D1 tenant registry caching & waterfall deduplication, and TanStack Router/Query instant screen transitions.
+  - Snapshot-first + stale-while-revalidate Dashboard (`src/server/graph/posture-snapshots.ts`) backed by Cloudflare Queues (`posture_refresh` / `alert_sweep` / `job` handlers in `src/server/cf/handlers.ts`) or `ctx.waitUntil()` fallback.
+  - Cross-PoP KV session revocation tombstones (`revoked:sess:<id>`), dual session + shared-NAT IP rate limiting (`src/server.ts`), `POST`-only `/api/auth/logout`, admin-gated diagnostic `/api/health`, Cloudflare Smart Placement (`wrangler.jsonc`), and automated D1 retention pruning (`src/server/db/maintenance.ts`).
 
 ---
 

@@ -1,6 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   requireCapability,
@@ -119,6 +119,7 @@ export const updateMailboxAutoReplyFn = createServerFn({ method: 'POST' })
 
       const updated = await graph.updateUserAutoReplies(data.userId, payload)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -135,6 +136,7 @@ export const updateMailboxAutoReplyFn = createServerFn({ method: 'POST' })
       return { ok: true, settings: updated }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -168,6 +170,7 @@ export const deleteInboxRuleFn = createServerFn({ method: 'POST' })
     try {
       await graph.deleteUserInboxRule(data.userId, data.ruleId)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -180,6 +183,7 @@ export const deleteInboxRuleFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -213,6 +217,8 @@ export const enqueueMailboxBecSweepFn = createServerFn({ method: 'POST' })
     await requireEntitlement('mailboxes.bec_sweep', session)
     await enforceRateLimitAsync('heavy', session.oid)
     const job = await enqueueJob({
+      organizationId: session.organizationId,
+      managedTenantId: session.activeTenantId ?? null,
       type: 'mailbox.bec_sweep',
       payload: {
         onlyLicensed: data.onlyLicensed,
@@ -226,12 +232,17 @@ export const enqueueMailboxBecSweepFn = createServerFn({ method: 'POST' })
 
 export const getLatestBecSweepFn = createServerFn({ method: 'GET' }).handler(
   async () => {
-    await requireSession()
+    const session = await requireSession()
     const db = getDb()
     const latest = await db
       .select()
       .from(jobs)
-      .where(eq(jobs.type, 'mailbox.bec_sweep'))
+      .where(
+        and(
+          eq(jobs.organizationId, session.organizationId),
+          eq(jobs.type, 'mailbox.bec_sweep'),
+        ),
+      )
       .orderBy(desc(jobs.createdAt))
       .limit(1)
       .get()

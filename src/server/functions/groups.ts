@@ -22,9 +22,9 @@ const listGroupsSchema = z.object({
 export const listGroupsFn = createServerFn({ method: 'GET' })
   .validator((input: unknown) => listGroupsSchema.parse(input ?? {}))
   .handler(async ({ data }) => {
-    await requireSession()
+    const session = await requireSession()
     const [settings, graph] = await Promise.all([
-      getRuntimeSettings(),
+      getRuntimeSettings(session.organizationId),
       getGraphClient(),
     ])
     const page = await graph.listGroups({
@@ -84,6 +84,7 @@ export const addGroupMemberFn = createServerFn({ method: 'POST' })
     try {
       await graph.addGroupMember(data.groupId, data.memberId)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -97,6 +98,7 @@ export const addGroupMemberFn = createServerFn({ method: 'POST' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -124,6 +126,7 @@ export const removeGroupMemberFn = createServerFn({ method: 'POST' })
     try {
       await graph.removeGroupMember(data.groupId, data.memberId)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -137,6 +140,7 @@ export const removeGroupMemberFn = createServerFn({ method: 'POST' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -165,6 +169,8 @@ export const enqueueBulkGroupMembersFn = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const session = await requireRole('admin', undefined, 'group.bulk_members')
     const job = await enqueueJob({
+      organizationId: session.organizationId,
+      managedTenantId: session.activeTenantId ?? null,
       type:
         data.operation === 'add'
           ? 'group.bulk_add_members'

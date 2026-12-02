@@ -54,8 +54,14 @@ export const retryJobFn = createServerFn({ method: 'POST' })
     const session = await requireRole('admin', undefined, 'job.retry')
     const job = await retryFailedJob(
       data.jobId,
-      { oid: session.oid, upn: session.upn, role: session.role },
+      {
+        oid: session.oid,
+        upn: session.upn,
+        role: session.role,
+        organizationId: session.organizationId,
+      },
       getClientIp(getRequest()),
+      session.organizationId,
     )
     return { job }
   })

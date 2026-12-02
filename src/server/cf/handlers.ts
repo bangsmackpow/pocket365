@@ -1,10 +1,15 @@
-import { runScheduledAlertSweep } from '~/server/alerts/engine'
-import { type CloudflareEnv, type Pocket365QueueMessage } from './env'
+import {
+  runAutomatedAlertChecks,
+  runScheduledAlertSweep,
+} from '~/server/alerts/engine'
+import { pruneExpiredDatabaseRecords } from '~/server/db/maintenance'
 import { drainQueuedJobs, processJobById } from '~/server/graph/jobs'
+import { refreshTenantPostureSnapshot } from '~/server/graph/posture-snapshots'
+import { type CloudflareEnv, type Pocket365QueueMessage } from './env'
 
 /**
  * Executed on Cloudflare Cron Triggers (`triggers.crons` in wrangler.jsonc).
- * Drains pending async jobs and runs the automated security/drift alert sweep.
+ * Drains pending async jobs, prunes expired D1 records, and runs automated alert sweeps.
  */
 export async function handleCloudflareScheduled(_params: {
   controller?: ScheduledController
@@ -17,6 +22,12 @@ export async function handleCloudflareScheduled(_params: {
     jobsProcessed = await drainQueuedJobs(10)
   } catch (err) {
     console.error('[pocket365] Scheduled job drain error:', err)
+  }
+
+  try {
+    await pruneExpiredDatabaseRecords()
+  } catch (err) {
+    console.error('[pocket365] Scheduled D1 maintenance error:', err)
   }
 
   try {
@@ -38,8 +49,26 @@ export async function handleCloudflareQueue(
 ): Promise<void> {
   for (const msg of batch.messages) {
     try {
-      if (msg.body?.kind === 'job' && typeof msg.body.jobId === 'string') {
-        await processJobById(msg.body.jobId)
+      const body = msg.body
+      if (body?.kind === 'job' && typeof body.jobId === 'string') {
+        await processJobById(body.jobId)
+      } else if (
+        body?.kind === 'posture_refresh' &&
+        typeof body.organizationId === 'string' &&
+        typeof body.managedTenantId === 'string'
+      ) {
+        await refreshTenantPostureSnapshot(
+          body.organizationId,
+          body.managedTenantId,
+          { forceRefresh: true },
+        )
+      } else if (
+        body?.kind === 'alert_sweep' &&
+        typeof body.organizationId === 'string'
+      ) {
+        await runAutomatedAlertChecks(undefined, fetch, {
+          organizationId: body.organizationId,
+        })
       }
       msg.ack()
     } catch (err) {

@@ -1,5 +1,7 @@
+import crypto from 'node:crypto'
 import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
 import { useNitroHooks } from 'nitro/app'
+import { SESSION_COOKIE_NAME } from '~/server/auth/session'
 import {
   setActiveWaitUntil,
   type CloudflareEnv,
@@ -13,6 +15,7 @@ import {
   getClientIp,
   getForwardedHost,
   getForwardedProto,
+  parseCookies,
 } from '~/server/http/proxy'
 import {
   verifyCsrfRequest,
@@ -124,6 +127,12 @@ export default createServerEntry({
         getClientIp(normalizedReq) ||
         'local'
 
+      const cookies = parseCookies(normalizedReq.headers.get('cookie'))
+      const rawSession = cookies[SESSION_COOKIE_NAME]
+      const sessionSubject = rawSession
+        ? `sess:${crypto.createHash('sha256').update(rawSession).digest('hex').slice(0, 16)}`
+        : null
+
       // 1. Layered Edge Rate Limiting on Auth, API routes & Server Function RPCs
       const isServerFn =
         normalizedReq.headers.has('x-tanstack-start-server-fn') ||
@@ -136,19 +145,45 @@ export default createServerEntry({
           return withSecurityHeaders(rateLimitResponse(rl), normalizedReq)
         }
       } else if (pathname.startsWith('/api/') && pathname !== '/api/health') {
-        const rl = await checkRateLimitAsync('api', clientIp)
-        if (!rl.allowed) {
-          return withSecurityHeaders(rateLimitResponse(rl), normalizedReq)
+        if (sessionSubject) {
+          const [sessRl, natRl] = await Promise.all([
+            checkRateLimitAsync('api', sessionSubject),
+            checkRateLimitAsync('api', `nat:${clientIp}`, { limit: 600 }),
+          ])
+          if (!sessRl.allowed || !natRl.allowed) {
+            return withSecurityHeaders(
+              rateLimitResponse(!sessRl.allowed ? sessRl : natRl),
+              normalizedReq,
+            )
+          }
+        } else {
+          const rl = await checkRateLimitAsync('api', clientIp)
+          if (!rl.allowed) {
+            return withSecurityHeaders(rateLimitResponse(rl), normalizedReq)
+          }
         }
       } else if (isServerFn) {
         const isMutation =
           normalizedReq.method !== 'GET' && normalizedReq.method !== 'HEAD'
-        const rl = await checkRateLimitAsync(
-          isMutation ? 'mutation' : 'api',
-          clientIp,
-        )
-        if (!rl.allowed) {
-          return withSecurityHeaders(rateLimitResponse(rl), normalizedReq)
+        const bucket = isMutation ? 'mutation' : 'api'
+        if (sessionSubject) {
+          const [sessRl, natRl] = await Promise.all([
+            checkRateLimitAsync(bucket, sessionSubject),
+            checkRateLimitAsync(bucket, `nat:${clientIp}`, {
+              limit: isMutation ? 240 : 600,
+            }),
+          ])
+          if (!sessRl.allowed || !natRl.allowed) {
+            return withSecurityHeaders(
+              rateLimitResponse(!sessRl.allowed ? sessRl : natRl),
+              normalizedReq,
+            )
+          }
+        } else {
+          const rl = await checkRateLimitAsync(bucket, clientIp)
+          if (!rl.allowed) {
+            return withSecurityHeaders(rateLimitResponse(rl), normalizedReq)
+          }
         }
       }
 

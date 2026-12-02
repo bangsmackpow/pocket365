@@ -5,6 +5,7 @@ import {
   type OutgoingAlert,
 } from './webhooks'
 import { and, desc, eq, gte } from 'drizzle-orm'
+import { getCloudflareEnv } from '~/server/cf/env'
 import { getEffectiveConfigReadiness } from '~/server/setup/service'
 import { getDb } from '~/server/db'
 import {
@@ -112,8 +113,15 @@ export interface AlertRunSummary {
 export async function runAutomatedAlertChecks(
   explicitGraph?: MicrosoftGraphClient,
   fetchImpl: typeof fetch = fetch,
+  options: {
+    organizationId?: string
+    managedTenantId?: string
+  } = {},
 ): Promise<AlertRunSummary> {
-  const graph = explicitGraph ?? (await getGraphClient())
+  const organizationId = options.organizationId?.trim() || DEFAULT_ORG_ID
+  const managedTenantId = options.managedTenantId?.trim() || undefined
+  const graph =
+    explicitGraph ?? (await getGraphClient(managedTenantId, organizationId))
   const db = getDb()
   const alertsToSend: OutgoingAlert[] = []
   const rulesEvaluated: string[] = []
@@ -132,7 +140,12 @@ export async function runAutomatedAlertChecks(
     const prevBaseline = await db
       .select()
       .from(policySnapshots)
-      .where(eq(policySnapshots.snapshotType, 'directory_roles'))
+      .where(
+        and(
+          eq(policySnapshots.organizationId, organizationId),
+          eq(policySnapshots.snapshotType, 'directory_roles'),
+        ),
+      )
       .orderBy(desc(policySnapshots.createdAt))
       .limit(1)
       .get()
@@ -164,6 +177,8 @@ export async function runAutomatedAlertChecks(
       .insert(policySnapshots)
       .values({
         id: crypto.randomUUID(),
+        organizationId,
+        managedTenantId: managedTenantId ?? null,
         snapshotType: 'directory_roles',
         label: 'Auto Role Monitor Baseline',
         actorUpn: 'system:alert-engine',
@@ -206,6 +221,7 @@ export async function runAutomatedAlertChecks(
     const latestCis = await db
       .select()
       .from(cisSnapshots)
+      .where(eq(cisSnapshots.organizationId, organizationId))
       .orderBy(desc(cisSnapshots.createdAt))
       .limit(1)
       .get()
@@ -215,19 +231,20 @@ export async function runAutomatedAlertChecks(
       const prevPassSet = new Set(
         prevChecks.filter((c) => c.status === 'pass').map((c) => c.id),
       )
-      const currentScan = await collectCisScan(undefined, undefined, {
+      const currentScan = await collectCisScan(managedTenantId, organizationId, {
         forceRefresh: true,
       })
       const regressions = currentScan.checks.filter(
         (c) => prevPassSet.has(c.id) && c.status === 'fail',
       )
-      const runtimeSettings = await getRuntimeSettings()
+      const runtimeSettings = await getRuntimeSettings(organizationId)
 
       for (const reg of regressions) {
         if (runtimeSettings.autoRemediateDrift && reg.remediationId) {
           try {
             const { summary } = await executeCisRemediation(graph, reg.remediationId)
             await recordAuditLog({
+              organizationId,
               actorOid: 'system:drift-engine',
               actorUpn: 'system:drift-engine',
               actorRole: 'admin',
@@ -259,6 +276,7 @@ export async function runAutomatedAlertChecks(
             continue
           } catch (remediateErr) {
             await recordAuditLog({
+              organizationId,
               actorOid: 'system:drift-engine',
               actorUpn: 'system:drift-engine',
               actorRole: 'admin',
@@ -331,7 +349,10 @@ export async function runAutomatedAlertChecks(
   let alertsSkippedDedupe = 0
 
   for (const alert of alertsToSend) {
-    const res = await recordAndDispatchAlert(alert, { fetchImpl })
+    const res = await recordAndDispatchAlert(alert, {
+      organizationId,
+      fetchImpl,
+    })
     if (res.skipped) alertsSkippedDedupe++
     else alertsTriggered++
   }
@@ -353,12 +374,53 @@ export async function runScheduledAlertSweep(): Promise<AlertRunSummary | null> 
   const readiness = await getEffectiveConfigReadiness()
   if (!readiness.graphConfigured) return null
   const db = getDb()
-  const hasEnabledHook = await db
-    .select()
+  const enabledHooks = await db
+    .select({ organizationId: alertWebhooks.organizationId })
     .from(alertWebhooks)
     .where(eq(alertWebhooks.enabled, 1))
-    .limit(1)
-    .get()
-  if (!hasEnabledHook) return null
-  return runAutomatedAlertChecks()
+    .all()
+
+  const orgIds = Array.from(
+    new Set(enabledHooks.map((h) => h.organizationId || DEFAULT_ORG_ID)),
+  )
+  if (orgIds.length === 0) return null
+
+  const queue = getCloudflareEnv().POCKET365_QUEUE
+  if (queue) {
+    for (const orgId of orgIds) {
+      await queue.send({ kind: 'alert_sweep', organizationId: orgId })
+    }
+    return {
+      checkedAt: new Date().toISOString(),
+      alertsTriggered: 0,
+      alertsSkippedDedupe: 0,
+      rulesEvaluated: ['queued'],
+    }
+  }
+
+  let alertsTriggered = 0
+  let alertsSkippedDedupe = 0
+  const rulesEvaluated = new Set<string>()
+
+  for (const orgId of orgIds.slice(0, 10)) {
+    try {
+      const summary = await runAutomatedAlertChecks(undefined, fetch, {
+        organizationId: orgId,
+      })
+      alertsTriggered += summary.alertsTriggered
+      alertsSkippedDedupe += summary.alertsSkippedDedupe
+      for (const r of summary.rulesEvaluated) {
+        rulesEvaluated.add(r)
+      }
+    } catch {
+      // Isolate alert sweep failures per organization
+    }
+  }
+
+  return {
+    checkedAt: new Date().toISOString(),
+    alertsTriggered,
+    alertsSkippedDedupe,
+    rulesEvaluated: Array.from(rulesEvaluated),
+  }
 }

@@ -112,6 +112,7 @@ export const jobs = sqliteTable(
   {
     id: text('id').primaryKey(),
     organizationId: text('organization_id').notNull().default('default'),
+    managedTenantId: text('managed_tenant_id'),
     type: text('type').notNull(),
     status: text('status').$type<JobStatus>().notNull(),
     payloadJson: text('payload_json').notNull().default('{}'),
@@ -131,6 +132,11 @@ export const jobs = sqliteTable(
     index('idx_jobs_status_created_at').on(table.status, table.createdAt),
     index('idx_jobs_created_at').on(table.createdAt),
     index('idx_jobs_org').on(table.organizationId, table.createdAt),
+    index('idx_jobs_org_tenant').on(
+      table.organizationId,
+      table.managedTenantId,
+      table.createdAt,
+    ),
   ],
 )
 
@@ -146,6 +152,7 @@ export const policySnapshots = sqliteTable(
   {
     id: text('id').primaryKey(),
     organizationId: text('organization_id').notNull().default('default'),
+    managedTenantId: text('managed_tenant_id'),
     snapshotType: text('snapshot_type').notNull(),
     label: text('label').notNull(),
     actorUpn: text('actor_upn').notNull(),
@@ -163,6 +170,12 @@ export const policySnapshots = sqliteTable(
       table.snapshotType,
       table.createdAt,
     ),
+    index('idx_policy_snapshots_org_tenant').on(
+      table.organizationId,
+      table.managedTenantId,
+      table.snapshotType,
+      table.createdAt,
+    ),
   ],
 )
 
@@ -171,6 +184,7 @@ export const cisSnapshots = sqliteTable(
   {
     id: text('id').primaryKey(),
     organizationId: text('organization_id').notNull().default('default'),
+    managedTenantId: text('managed_tenant_id'),
     actorUpn: text('actor_upn').notNull(),
     scorePct: integer('score_pct').notNull(),
     passed: integer('passed').notNull(),
@@ -183,6 +197,11 @@ export const cisSnapshots = sqliteTable(
   (table) => [
     index('idx_cis_snapshots_created').on(table.createdAt),
     index('idx_cis_snapshots_org').on(table.organizationId, table.createdAt),
+    index('idx_cis_snapshots_org_tenant').on(
+      table.organizationId,
+      table.managedTenantId,
+      table.createdAt,
+    ),
   ],
 )
 
@@ -341,6 +360,34 @@ export const ignoredActionItems = sqliteTable(
   ],
 )
 
+export const tenantPostureSnapshots = sqliteTable(
+  'tenant_posture_snapshots',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id').notNull().default('default'),
+    managedTenantId: text('managed_tenant_id').notNull(),
+    entraTenantId: text('entra_tenant_id').notNull(),
+    organizationJson: text('organization_json'),
+    skusJson: text('skus_json').notNull().default('[]'),
+    cisScanJson: text('cis_scan_json'),
+    mfaSummaryJson: text('mfa_summary_json'),
+    cisScorePct: integer('cis_score_pct'),
+    mfaCoveragePct: integer('mfa_coverage_pct'),
+    refreshedAt: integer('refreshed_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('idx_tenant_posture_org_tenant_unique').on(
+      table.organizationId,
+      table.managedTenantId,
+    ),
+    index('idx_tenant_posture_org_refreshed').on(
+      table.organizationId,
+      table.refreshedAt,
+    ),
+  ],
+)
+
 export type OrganizationRow = typeof organizations.$inferSelect
 export type SessionRow = typeof sessions.$inferSelect
 export type AuditLogRow = typeof auditLogs.$inferSelect
@@ -355,3 +402,4 @@ export type LicenseStateRow = typeof licenseState.$inferSelect
 export type ManagedTenantRow = typeof managedTenants.$inferSelect
 export type TenantAccessRow = typeof tenantAccess.$inferSelect
 export type IgnoredActionItemRow = typeof ignoredActionItems.$inferSelect
+export type TenantPostureSnapshotRow = typeof tenantPostureSnapshots.$inferSelect

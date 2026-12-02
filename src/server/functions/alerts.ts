@@ -102,6 +102,7 @@ export const addAlertWebhookFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -137,6 +138,7 @@ export const toggleAlertWebhookFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -170,6 +172,7 @@ export const deleteAlertWebhookFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -195,10 +198,11 @@ export const sendTestAlertFn = createServerFn({ method: 'POST' }).handler(
         message: `Webhook delivery test triggered by ${session.upn}. Automated drift & security alerts are connected.`,
         details: { triggeredBy: session.upn },
       },
-      { skipDedupe: true },
+      { organizationId: session.organizationId, skipDedupe: true },
     )
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -217,8 +221,12 @@ export const runAlertChecksNowFn = createServerFn({ method: 'POST' }).handler(
   async () => {
     const session = await requireRole('admin', undefined, 'alerts.run_checks')
     await enforceRateLimitAsync('heavy', session.oid)
-    const summary = await runAutomatedAlertChecks()
+    const summary = await runAutomatedAlertChecks(undefined, fetch, {
+      organizationId: session.organizationId,
+      managedTenantId: session.activeTenantId ?? undefined,
+    })
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,

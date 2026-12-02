@@ -186,6 +186,21 @@ export function DashboardPage() {
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
               <Building2 className="h-3 w-3" /> {data.organization?.displayName || defaultDomain}
             </span>
+            {data.snapshotRefreshedAt && (
+              <span
+                title={`Last synced ${new Date(data.snapshotRefreshedAt).toLocaleString()}`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200"
+              >
+                <Clock className="h-3 w-3" />
+                {(() => {
+                  const mins = Math.max(
+                    0,
+                    Math.floor((Date.now() - data.snapshotRefreshedAt) / 60_000),
+                  )
+                  return mins < 1 ? 'Synced just now' : `Synced ${mins}m ago`
+                })()}
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-500 mt-1">
             {data.cisBenchmarksEnabled

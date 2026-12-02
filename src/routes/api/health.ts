@@ -1,4 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { isAdminRole } from '~/server/auth/roles'
+import { getSessionFromRequest } from '~/server/auth/session'
 import { getCloudflareEnv } from '~/server/cf/env'
 import { checkDatabaseHealth } from '~/server/db'
 import { getEffectiveConfigReadiness } from '~/server/setup/service'
@@ -6,13 +8,37 @@ import { getEffectiveConfigReadiness } from '~/server/setup/service'
 export const Route = createFileRoute('/api/health')({
   server: {
     handlers: {
-      GET: async () => {
-        const [dbHealth, config] = await Promise.all([
-          checkDatabaseHealth(),
-          getEffectiveConfigReadiness(),
-        ])
-        const cfEnv = getCloudflareEnv()
+      GET: async ({ request }) => {
+        const dbHealth = await checkDatabaseHealth()
         const healthy = dbHealth.ok
+        const timestamp = new Date().toISOString()
+
+        let isAdminCaller = false
+        try {
+          const session = await getSessionFromRequest(request)
+          isAdminCaller = Boolean(session && isAdminRole(session.role))
+        } catch {
+          isAdminCaller = false
+        }
+
+        if (!isAdminCaller) {
+          return Response.json(
+            {
+              status: healthy ? 'ok' : 'degraded',
+              app: 'pocket365',
+              timestamp,
+            },
+            {
+              status: healthy ? 200 : 503,
+              headers: {
+                'Cache-Control': 'no-store',
+              },
+            },
+          )
+        }
+
+        const config = await getEffectiveConfigReadiness()
+        const cfEnv = getCloudflareEnv()
 
         return Response.json(
           {
@@ -20,7 +46,7 @@ export const Route = createFileRoute('/api/health')({
             app: 'pocket365',
             runtime: 'cloudflare-workers',
             deploymentMode: config.deploymentMode,
-            timestamp: new Date().toISOString(),
+            timestamp,
             checks: {
               database: dbHealth.ok ? 'ready' : 'unavailable',
               kvBound: Boolean(cfEnv.POCKET365_KV),

@@ -72,6 +72,7 @@ export const revokeUserSessionsFn = createServerFn({ method: 'POST' })
     try {
       await graph.revokeUserSignInSessions(data.userId)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -84,6 +85,7 @@ export const revokeUserSessionsFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -129,6 +131,7 @@ export const resetUserPasswordFn = createServerFn({ method: 'POST' })
       )
       // Never log the plaintext password in D1 audit_logs
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -149,6 +152,7 @@ export const resetUserPasswordFn = createServerFn({ method: 'POST' })
       }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -191,6 +195,7 @@ export const deleteUserAuthMethodFn = createServerFn({ method: 'POST' })
         data.methodId,
       )
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -207,6 +212,7 @@ export const deleteUserAuthMethodFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -250,6 +256,7 @@ export const createTemporaryAccessPassFn = createServerFn({ method: 'POST' })
       })
       // Never persist the TAP secret value in audit_logs
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -271,6 +278,7 @@ export const createTemporaryAccessPassFn = createServerFn({ method: 'POST' })
       }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -317,6 +325,8 @@ export const enqueueUserOffboardingFn = createServerFn({ method: 'POST' })
     }
 
     const job = await enqueueJob({
+      organizationId: session.organizationId,
+      managedTenantId: session.activeTenantId ?? null,
       type: 'user.offboard',
       payload: data,
       actor: { oid: session.oid, upn: session.upn, role: session.role },

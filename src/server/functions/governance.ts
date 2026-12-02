@@ -203,6 +203,7 @@ export const applyCisRemediationFn = createServerFn({ method: 'POST' })
         'pass'
 
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -224,6 +225,7 @@ export const applyCisRemediationFn = createServerFn({ method: 'POST' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -391,6 +393,7 @@ export const addRoleMemberFn = createServerFn({ method: 'POST' })
     try {
       await graph.addDirectoryRoleMember(data.roleId, data.memberId)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -403,6 +406,7 @@ export const addRoleMemberFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -439,6 +443,7 @@ export const removeRoleMemberFn = createServerFn({ method: 'POST' })
     try {
       await graph.removeDirectoryRoleMember(data.roleId, data.memberId)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -451,6 +456,7 @@ export const removeRoleMemberFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,

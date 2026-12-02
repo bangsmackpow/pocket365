@@ -1,8 +1,18 @@
-export interface Pocket365QueueMessage {
-  kind: 'job'
-  jobId: string
-  organizationId?: string
-}
+export type Pocket365QueueMessage =
+  | {
+      kind: 'job'
+      jobId: string
+      organizationId?: string
+    }
+  | {
+      kind: 'posture_refresh'
+      organizationId: string
+      managedTenantId: string
+    }
+  | {
+      kind: 'alert_sweep'
+      organizationId: string
+    }
 
 export interface CloudflareEnv {
   DB?: D1Database

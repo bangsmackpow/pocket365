@@ -110,6 +110,7 @@ export interface JobActor {
   oid: string
   upn: string
   role: UserRole
+  organizationId?: string
 }
 
 export interface BulkItemOutcome {
@@ -129,10 +130,13 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function dispatchJobExecution(jobId: string): Promise<void> {
+async function dispatchJobExecution(
+  jobId: string,
+  organizationId?: string,
+): Promise<void> {
   const queue = getCloudflareEnv().POCKET365_QUEUE
   if (queue) {
-    await queue.send({ kind: 'job', jobId })
+    await queue.send({ kind: 'job', jobId, organizationId })
     return
   }
   // Cloudflare Free plan / local dev fallback: run inside ctx.waitUntil()
@@ -141,6 +145,7 @@ async function dispatchJobExecution(jobId: string): Promise<void> {
 
 export async function enqueueJob(params: {
   organizationId?: string
+  managedTenantId?: string | null
   type: JobType
   payload: JobPayload
   actor: JobActor
@@ -151,9 +156,11 @@ export async function enqueueJob(params: {
   const db = getDb()
   const now = Date.now()
   const organizationId = params.organizationId?.trim() || DEFAULT_ORG_ID
+  const managedTenantId = params.managedTenantId?.trim() || null
   const row: JobRow = {
     id: crypto.randomUUID(),
     organizationId,
+    managedTenantId,
     type: params.type,
     status: 'queued',
     payloadJson: JSON.stringify(params.payload),
@@ -180,12 +187,12 @@ export async function enqueueJob(params: {
     action: `job.enqueue:${params.type}`,
     target: row.id,
     status: 'queued',
-    details: { jobId: row.id, payload: params.payload },
+    details: { jobId: row.id, managedTenantId, payload: params.payload },
     ipAddress: params.ipAddress ?? null,
   })
 
   if (params.autoStartWorker !== false) {
-    await dispatchJobExecution(row.id)
+    await dispatchJobExecution(row.id, organizationId)
   }
 
   return row
@@ -224,11 +231,16 @@ export async function retryFailedJob(
   jobId: string,
   actor: JobActor,
   ipAddress?: string | null,
+  organizationId?: string,
 ): Promise<JobRow> {
   const db = getDb()
   const existing = await getJobById(jobId)
   if (!existing) {
     throw new Error('Job not found.')
+  }
+  const expectedOrgId = (organizationId ?? actor.organizationId)?.trim()
+  if (expectedOrgId && existing.organizationId !== expectedOrgId) {
+    throw new Error('Forbidden: job belongs to another organization.')
   }
   if (existing.status !== 'failed') {
     throw new Error('Only failed jobs can be retried.')
@@ -249,6 +261,7 @@ export async function retryFailedJob(
     .run()
 
   await recordAuditLog({
+    organizationId: existing.organizationId,
     actorOid: actor.oid,
     actorUpn: actor.upn,
     actorRole: actor.role,
@@ -259,7 +272,7 @@ export async function retryFailedJob(
     ipAddress: ipAddress ?? null,
   })
 
-  await dispatchJobExecution(jobId)
+  await dispatchJobExecution(jobId, existing.organizationId)
 
   const refreshed = await getJobById(jobId)
   return refreshed!
@@ -509,7 +522,7 @@ async function runClaimedJob(
     .run()
 
   try {
-    const settings = await getRuntimeSettings()
+    const settings = await getRuntimeSettings(targetJob.organizationId)
     const delayMs = delayOverrideMs ?? settings.bulkJobDelayMs
     const result = await executeJob(targetJob, graphClient, delayMs)
     const finishedAt = Date.now()
@@ -530,6 +543,7 @@ async function runClaimedJob(
       .run()
 
     await recordAuditLog({
+      organizationId: targetJob.organizationId,
       actorOid: targetJob.actorOid,
       actorUpn: targetJob.actorUpn,
       actorRole: targetJob.actorRole,
@@ -560,6 +574,7 @@ async function runClaimedJob(
 
     if (!canRetry) {
       await recordAuditLog({
+        organizationId: targetJob.organizationId,
         actorOid: targetJob.actorOid,
         actorUpn: targetJob.actorUpn,
         actorRole: targetJob.actorRole,
@@ -581,7 +596,9 @@ export async function processJobById(
 ): Promise<JobRow | null> {
   const job = await getJobById(jobId)
   if (!job || job.status !== 'queued') return job
-  const graphClient = explicitGraphClient ?? (await getGraphClient())
+  const graphClient =
+    explicitGraphClient ??
+    (await getGraphClient(job.managedTenantId ?? undefined, job.organizationId))
   return runClaimedJob(job, graphClient, delayOverrideMs)
 }
 
@@ -599,7 +616,12 @@ export async function processNextQueuedJob(
     .get()
 
   if (!nextJob) return null
-  const graphClient = explicitGraphClient ?? (await getGraphClient())
+  const graphClient =
+    explicitGraphClient ??
+    (await getGraphClient(
+      nextJob.managedTenantId ?? undefined,
+      nextJob.organizationId,
+    ))
   return runClaimedJob(nextJob, graphClient, delayOverrideMs)
 }
 

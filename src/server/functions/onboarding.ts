@@ -142,6 +142,7 @@ export const saveOnboardingTemplateFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -179,6 +180,7 @@ export const deleteOnboardingTemplateFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -293,6 +295,7 @@ export const onboardNewUserFn = createServerFn({ method: 'POST' })
 
       // Never store temporaryPassword or temporaryAccessPass in D1 audit_logs
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -319,6 +322,7 @@ export const onboardNewUserFn = createServerFn({ method: 'POST' })
       }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,

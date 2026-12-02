@@ -88,6 +88,7 @@ export const switchActiveTenantFn = createServerFn({ method: 'POST' })
     const session = await requireSession()
     const switched = await setSessionActiveTenant(session, data.managedTenantId)
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -270,6 +271,7 @@ export const testTenantConnectionFn = createServerFn({ method: 'POST' })
       evictTenantRegistryCache(session.organizationId)
 
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -392,6 +394,7 @@ export const runCrossTenantPostureScanFn = createServerFn({
   evictTenantRegistryCache(session.organizationId)
 
   await recordAuditLog({
+    organizationId: session.organizationId,
     actorOid: session.oid,
     actorUpn: session.upn,
     actorRole: session.role,

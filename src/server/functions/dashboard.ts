@@ -5,6 +5,7 @@ import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { requireRole, requireSession } from '~/server/auth/guards'
 import { getActivePlan, isFeatureEntitled } from '~/server/billing/entitlements'
+import { getCloudflareEnv, scheduleBackgroundTask } from '~/server/cf/env'
 import { getDb } from '~/server/db'
 import { listAuditLogs, recordAuditLog } from '~/server/db/audit'
 import {
@@ -22,6 +23,7 @@ import {
 import {
   summarizeCisChecks,
   type CisCategory,
+  type CisCheckResult,
   type CisRemediationId,
   type CisSeverity,
 } from '~/server/graph/cis-benchmarks'
@@ -32,12 +34,18 @@ import {
   type GraphSubscribedSku,
 } from '~/server/graph/client'
 import { listJobs } from '~/server/graph/jobs'
+import {
+  getLatestTenantPostureSnapshot,
+  refreshTenantPostureSnapshot,
+  upsertTenantPostureSnapshot,
+} from '~/server/graph/posture-snapshots'
 import { getClientIp } from '~/server/http/proxy'
 import { DEFAULT_ORG_ID } from '~/server/orgs/service'
 import {
   getEffectiveConfigReadiness,
   type ConfigReadiness,
 } from '~/server/setup/service'
+import { resolveActiveTenantForSession } from '~/server/tenants/registry'
 
 export interface DashboardActionItem {
   id: string
@@ -106,6 +114,42 @@ export interface DashboardDataResult {
   ignoredCount: number
   recentAudits: AuditLogRow[]
   recentJobs: JobRow[]
+  snapshotRefreshedAt: number | null
+  servedFromSnapshot: boolean
+}
+
+const POSTURE_SNAPSHOT_MAX_AGE_MS = 30 * 60 * 1000
+const POSTURE_SNAPSHOT_REVALIDATE_MS = 5 * 60 * 1000
+
+function appendActionItemsFromChecks(
+  checks: CisCheckResult[],
+  ignoredMap: Map<string, { reason: string | null }>,
+  actionItems: DashboardActionItem[],
+): void {
+  for (const c of checks) {
+    if (c.status === 'fail' || c.status === 'warn') {
+      const ignoredInfo = ignoredMap.get(c.id)
+      actionItems.push({
+        id: c.id,
+        actionItemId: c.id,
+        title: c.title,
+        description:
+          c.currentValue || 'Current posture deviates from recommended baseline.',
+        severity: c.severity,
+        category: c.category,
+        cisRef: c.cisRef,
+        nistRef: c.nistRef,
+        soc2Ref: c.soc2Ref,
+        isoRef: c.isoRef,
+        status: c.status,
+        remediationId: c.remediationId,
+        remediationLabel: c.remediationLabel,
+        linkTo: c.linkTo,
+        isIgnored: Boolean(ignoredInfo),
+        ignoredReason: ignoredInfo?.reason ?? null,
+      })
+    }
+  }
 }
 
 const dashboardInputSchema = z.object({
@@ -127,19 +171,21 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' })
       recentAudits,
       recentJobs,
       ignoredRows,
+      activeTenant,
     ] = await Promise.all([
       getEffectiveConfigReadiness(),
       getActivePlan(orgId),
       isFeatureEntitled('cis.benchmarks', orgId),
-      getRuntimeSettings(),
-      listAuditLogs({ limit: 8 }),
-      listJobs({ limit: 8 }),
+      getRuntimeSettings(orgId),
+      listAuditLogs({ organizationId: orgId, limit: 8 }),
+      listJobs({ organizationId: orgId, limit: 8 }),
       db
         .select()
         .from(ignoredActionItems)
         .where(eq(ignoredActionItems.organizationId, orgId))
         .all()
         .catch(() => []),
+      resolveActiveTenantForSession(session).catch(() => null),
     ])
 
     const ignoredMap = new Map<string, { reason: string | null }>()
@@ -150,6 +196,8 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' })
     let organization: GraphOrganization | null = null
     let subscribedSkus: GraphSubscribedSku[] = []
     let graphError: string | null = null
+    let snapshotRefreshedAt: number | null = null
+    let servedFromSnapshot = false
 
     let compliance: DashboardComplianceSummary = {
       cisScorePct: 0,
@@ -170,44 +218,38 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' })
     }
 
     const actionItems: DashboardActionItem[] = []
+    const forceRefresh = Boolean(data.forceRefresh)
 
     if (readiness.graphConfigured) {
-      try {
-        const graph = await getGraphClient()
-        const forceRefresh = Boolean(data.forceRefresh)
-        const [org, skus, cisScan, rawMfaRegs] = await Promise.all([
-          graph.getOrganization({ forceRefresh }).catch(() => null),
-          graph.listSubscribedSkus({ forceRefresh }).catch(() => []),
-          cisBenchmarksEnabled
-            ? collectCisScan(undefined, undefined, { forceRefresh }).catch(
-                () => null,
-              )
-            : Promise.resolve(null),
-          !cisBenchmarksEnabled
-            ? graph
-                .listUserRegistrationDetails({ top: 500 })
-                .then((r) => r.items)
-                .catch(() => null)
-            : Promise.resolve(null),
-        ])
+      const existingSnapshot =
+        !forceRefresh && activeTenant
+          ? await getLatestTenantPostureSnapshot(orgId, activeTenant.id).catch(
+              () => null,
+            )
+          : null
 
-        organization = org
-        subscribedSkus = skus
+      const snapshotAgeMs = existingSnapshot
+        ? Date.now() - existingSnapshot.row.refreshedAt
+        : Number.POSITIVE_INFINITY
+      const snapshotUsable =
+        Boolean(existingSnapshot) &&
+        snapshotAgeMs < POSTURE_SNAPSHOT_MAX_AGE_MS &&
+        (!cisBenchmarksEnabled || Boolean(existingSnapshot?.cisScan))
 
-        if (!cisBenchmarksEnabled && rawMfaRegs) {
-          const mfaCapable = rawMfaRegs.filter((u) => Boolean(u.isMfaCapable)).length
-          mfa.allUsersMfaPct =
-            rawMfaRegs.length > 0
-              ? Math.round((mfaCapable / rawMfaRegs.length) * 100)
-              : 0
-          const admins = rawMfaRegs.filter((u) => Boolean(u.isAdmin))
-          const adminMfa = admins.filter((u) => Boolean(u.isMfaCapable)).length
-          mfa.adminMfaPct =
-            admins.length > 0 ? Math.round((adminMfa / admins.length) * 100) : 100
+      if (snapshotUsable && existingSnapshot) {
+        servedFromSnapshot = true
+        snapshotRefreshedAt = existingSnapshot.row.refreshedAt
+        organization = existingSnapshot.organization
+        subscribedSkus = existingSnapshot.subscribedSkus
+
+        if (existingSnapshot.mfaSummary) {
+          mfa.adminMfaPct = existingSnapshot.mfaSummary.adminMfaPct
+          mfa.allUsersMfaPct = existingSnapshot.mfaSummary.allUsersMfaPct
+          mfa.weakMfaCount = existingSnapshot.mfaSummary.weakMfaCount
         }
 
-        if (cisScan) {
-          const sum = summarizeCisChecks(cisScan.checks)
+        if (existingSnapshot.cisScan) {
+          const sum = existingSnapshot.cisScan.summary
           compliance = {
             cisScorePct: sum.scorePct,
             nistScorePct: sum.scorePct,
@@ -219,46 +261,121 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' })
             evaluated: sum.evaluated,
             oneClickFixable: sum.oneClickFixable,
           }
+          appendActionItemsFromChecks(
+            existingSnapshot.cisScan.checks,
+            ignoredMap,
+            actionItems,
+          )
+        }
 
-          // Build To-Do / Action items from actionable checks
-          for (const c of cisScan.checks) {
-            if (c.status === 'fail' || c.status === 'warn') {
-              const ignoredInfo = ignoredMap.get(c.id)
-              actionItems.push({
-                id: c.id,
-                actionItemId: c.id,
-                title: c.title,
-                description: c.currentValue || 'Current posture deviates from recommended baseline.',
-                severity: c.severity,
-                category: c.category,
-                cisRef: c.cisRef,
-                nistRef: c.nistRef,
-                soc2Ref: c.soc2Ref,
-                isoRef: c.isoRef,
-                status: c.status,
-                remediationId: c.remediationId,
-                remediationLabel: c.remediationLabel,
-                linkTo: c.linkTo,
-                isIgnored: Boolean(ignoredInfo),
-                ignoredReason: ignoredInfo?.reason ?? null,
-              })
+        if (
+          activeTenant &&
+          snapshotAgeMs > POSTURE_SNAPSHOT_REVALIDATE_MS
+        ) {
+          const queue = getCloudflareEnv().POCKET365_QUEUE
+          if (queue) {
+            scheduleBackgroundTask(
+              queue.send({
+                kind: 'posture_refresh',
+                organizationId: orgId,
+                managedTenantId: activeTenant.id,
+              }),
+            )
+          } else {
+            scheduleBackgroundTask(
+              refreshTenantPostureSnapshot(orgId, activeTenant.id, {
+                cisBenchmarksEnabled,
+                forceRefresh: true,
+              }),
+            )
+          }
+        }
+      } else {
+        try {
+          const graph = await getGraphClient(activeTenant?.id, orgId)
+          const [org, skus, cisScan, rawMfaRegs] = await Promise.all([
+            graph.getOrganization({ forceRefresh }).catch(() => null),
+            graph.listSubscribedSkus({ forceRefresh }).catch(() => []),
+            cisBenchmarksEnabled
+              ? collectCisScan(activeTenant?.id, orgId, { forceRefresh }).catch(
+                  () => null,
+                )
+              : Promise.resolve(null),
+            !cisBenchmarksEnabled
+              ? graph
+                  .listUserRegistrationDetails({ top: 500 })
+                  .then((r) => r.items)
+                  .catch(() => null)
+              : Promise.resolve(null),
+          ])
+
+          organization = org
+          subscribedSkus = skus
+
+          if (!cisBenchmarksEnabled && rawMfaRegs) {
+            const mfaCapable = rawMfaRegs.filter((u) => Boolean(u.isMfaCapable)).length
+            mfa.allUsersMfaPct =
+              rawMfaRegs.length > 0
+                ? Math.round((mfaCapable / rawMfaRegs.length) * 100)
+                : 0
+            const admins = rawMfaRegs.filter((u) => Boolean(u.isAdmin))
+            const adminMfa = admins.filter((u) => Boolean(u.isMfaCapable)).length
+            mfa.adminMfaPct =
+              admins.length > 0 ? Math.round((adminMfa / admins.length) * 100) : 100
+          }
+
+          if (cisScan) {
+            const sum = summarizeCisChecks(cisScan.checks)
+            compliance = {
+              cisScorePct: sum.scorePct,
+              nistScorePct: sum.scorePct,
+              soc2ScorePct: sum.scorePct,
+              isoScorePct: sum.scorePct,
+              passed: sum.passed,
+              failed: sum.failed,
+              warned: sum.warned,
+              evaluated: sum.evaluated,
+              oneClickFixable: sum.oneClickFixable,
+            }
+
+            appendActionItemsFromChecks(cisScan.checks, ignoredMap, actionItems)
+
+            // Compute MFA summary from registrations if available
+            if (cisScan.snapshot?.mfaRegistrations) {
+              const regs = cisScan.snapshot.mfaRegistrations
+              const mfaCapable = regs.filter((u: { isMfaCapable?: boolean }) => Boolean(u.isMfaCapable)).length
+              mfa.allUsersMfaPct =
+                regs.length > 0 ? Math.round((mfaCapable / regs.length) * 100) : 0
+              mfa.adminMfaPct = cisScan.checks.find((c) => c.id === 'admin_mfa')?.status === 'pass' ? 100 : 0
             }
           }
 
-          // Compute MFA summary from registrations if available
-          if (cisScan.snapshot?.mfaRegistrations) {
-            const regs = cisScan.snapshot.mfaRegistrations
-            const mfaCapable = regs.filter((u: { isMfaCapable?: boolean }) => Boolean(u.isMfaCapable)).length
-            mfa.allUsersMfaPct =
-              regs.length > 0 ? Math.round((mfaCapable / regs.length) * 100) : 0
-            mfa.adminMfaPct = cisScan.checks.find((c) => c.id === 'admin_mfa')?.status === 'pass' ? 100 : 0
+          if (activeTenant) {
+            const refreshedAt = Date.now()
+            snapshotRefreshedAt = refreshedAt
+            await upsertTenantPostureSnapshot({
+              organizationId: orgId,
+              managedTenantId: activeTenant.id,
+              entraTenantId: activeTenant.entraTenantId,
+              organization,
+              subscribedSkus,
+              cisScan: cisScan
+                ? {
+                    scannedAt: cisScan.scannedAt,
+                    checks: cisScan.checks,
+                    summary: cisScan.summary,
+                  }
+                : null,
+              mfaSummary: mfa,
+              refreshedAt,
+            }).catch(() => {})
           }
+        } catch (err) {
+          graphError =
+            err instanceof Error
+              ? err.message
+              : 'Unable to query Microsoft Graph API.'
         }
-      } catch (err) {
-        graphError =
-          err instanceof Error
-            ? err.message
-            : 'Unable to query Microsoft Graph API.'
       }
     } else {
       graphError =
@@ -318,6 +435,8 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' })
       ignoredCount: actionItems.filter((i) => i.isIgnored).length,
       recentAudits,
       recentJobs,
+      snapshotRefreshedAt,
+      servedFromSnapshot,
     }
   },
 )
@@ -349,6 +468,7 @@ export const ignoreActionItemFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: orgId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -384,6 +504,7 @@ export const unignoreActionItemFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: orgId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -401,9 +522,14 @@ export const updateRuntimeSettingsFn = createServerFn({ method: 'POST' })
   .validator((input: unknown) => runtimeSettingsSchema.partial().parse(input))
   .handler(async ({ data }) => {
     const session = await requireRole('admin', undefined, 'settings.update')
-    const updated = await updateRuntimeSettings(data, session.upn)
+    const updated = await updateRuntimeSettings(
+      data,
+      session.upn,
+      session.organizationId,
+    )
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,

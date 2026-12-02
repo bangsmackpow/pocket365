@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
 import { and, desc, eq, lt, ne } from 'drizzle-orm'
+import { getCloudflareEnv } from '~/server/cf/env'
+import { kvGet, kvPut } from '~/server/cf/kv'
 import { getConfig } from '~/server/config'
 import { getDb } from '~/server/db'
 import { sessions, type UserRole } from '~/server/db/schema'
@@ -29,6 +31,19 @@ export function evictSessionCache(sessionId?: string): void {
     sessionMemoryCache.delete(sessionId)
   } else {
     sessionMemoryCache.clear()
+  }
+}
+
+function sessionRevokedKvKey(sessionId: string): string {
+  return `revoked:sess:${sessionId}`
+}
+
+async function markSessionRevokedInKv(sessionId: string): Promise<void> {
+  if (!getCloudflareEnv().POCKET365_KV) return
+  try {
+    await kvPut(sessionRevokedKvKey(sessionId), '1', 60)
+  } catch {
+    // Non-fatal: D1 row is already deleted
   }
 }
 
@@ -129,6 +144,17 @@ export async function getSessionByRawToken(
   // 1. Check in-memory session cache (eliminates repetitive D1 queries)
   const cached = sessionMemoryCache.get(id)
   if (cached && now - cached.cachedAt < SESSION_CACHE_TTL_MS) {
+    if (getCloudflareEnv().POCKET365_KV) {
+      try {
+        const revoked = await kvGet(sessionRevokedKvKey(id))
+        if (revoked) {
+          sessionMemoryCache.delete(id)
+          return null
+        }
+      } catch {
+        // Proceed with cached session if KV is temporarily unavailable
+      }
+    }
     if (cached.session.expiresAt > now) {
       return cached.session
     }
@@ -211,6 +237,7 @@ export async function destroySessionFromRequest(
   sessionMemoryCache.delete(id)
   const db = getDb()
   await db.delete(sessions).where(eq(sessions.id, id)).run()
+  await markSessionRevokedInKv(id)
   return session
 }
 
@@ -262,6 +289,7 @@ export async function revokeSessionById(
       ),
     )
     .run()
+  await markSessionRevokedInKv(sessionId)
 }
 
 export async function revokeOtherUserSessions(
@@ -270,6 +298,21 @@ export async function revokeOtherUserSessions(
   organizationId = DEFAULT_ORG_ID,
 ): Promise<number> {
   const db = getDb()
+  const kvBound = Boolean(getCloudflareEnv().POCKET365_KV)
+  const targetRows = kvBound
+    ? await db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.organizationId, organizationId),
+            eq(sessions.userOid, userOid),
+            ne(sessions.id, keepSessionId),
+          ),
+        )
+        .all()
+    : []
+
   const res = await db
     .delete(sessions)
     .where(
@@ -280,6 +323,11 @@ export async function revokeOtherUserSessions(
       ),
     )
     .run()
+
+  for (const row of targetRows) {
+    sessionMemoryCache.delete(row.id)
+    await markSessionRevokedInKv(row.id)
+  }
   return res.meta?.changes ?? 0
 }
 

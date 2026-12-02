@@ -10,6 +10,7 @@ async function handleLogout(request: Request): Promise<Response> {
   const session = await destroySessionFromRequest(request)
   if (session) {
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -34,7 +35,11 @@ export const Route = createFileRoute('/api/auth/logout')({
   server: {
     handlers: {
       POST: async ({ request }) => handleLogout(request),
-      GET: async ({ request }) => handleLogout(request),
+      GET: async () =>
+        Response.json(
+          { error: 'METHOD_NOT_ALLOWED', message: 'Use POST to sign out.' },
+          { status: 405, headers: { Allow: 'POST' } },
+        ),
     },
   },
 })

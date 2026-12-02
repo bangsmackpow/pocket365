@@ -193,6 +193,7 @@ export const createCaSnapshotFn = createServerFn({ method: 'POST' })
       .run()
 
     await recordAuditLog({
+      organizationId: session.organizationId,
       actorOid: session.oid,
       actorUpn: session.upn,
       actorRole: session.role,
@@ -222,6 +223,7 @@ export const setCaPolicyStateFn = createServerFn({ method: 'POST' })
     try {
       await graph.setConditionalAccessPolicyState(data.policyId, data.state)
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -234,6 +236,7 @@ export const setCaPolicyStateFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -310,6 +313,7 @@ export const runDeviceActionFn = createServerFn({ method: 'POST' })
         await graph.remoteLockManagedDevice(data.deviceId)
       }
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -322,6 +326,7 @@ export const runDeviceActionFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -355,6 +360,7 @@ export const revealBitlockerKeyFn = createServerFn({ method: 'POST' })
       const recoveryKey = await graph.getBitlockerRecoveryKeyValue(data.keyId)
       // Strictly audit access without storing the recovery key itself in D1
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -367,6 +373,7 @@ export const revealBitlockerKeyFn = createServerFn({ method: 'POST' })
       return { ok: true, key: recoveryKey }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -424,6 +431,7 @@ export const runRiskyUserActionFn = createServerFn({ method: 'POST' })
         await graph.dismissRiskyUser(data.userId)
       }
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
@@ -436,6 +444,7 @@ export const runRiskyUserActionFn = createServerFn({ method: 'POST' })
       return { ok: true }
     } catch (err) {
       await recordAuditLog({
+        organizationId: session.organizationId,
         actorOid: session.oid,
         actorUpn: session.upn,
         actorRole: session.role,
