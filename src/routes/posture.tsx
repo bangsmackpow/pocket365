@@ -70,24 +70,28 @@ function SecurityPosturePage() {
     queryKey: ['secure-score-alerts'],
     enabled: tab === 'score',
     queryFn: () => getSecureScoreAndAlertsFn(),
+    staleTime: 3 * 60_000,
   })
 
   const caQuery = useQuery({
     queryKey: ['conditional-access'],
     enabled: tab === 'ca',
     queryFn: () => getConditionalAccessDataFn(),
+    staleTime: 3 * 60_000,
   })
 
   const devicesQuery = useQuery({
     queryKey: ['devices-bitlocker'],
     enabled: tab === 'devices',
     queryFn: () => getDevicesAndBitlockerFn(),
+    staleTime: 3 * 60_000,
   })
 
   const riskyQuery = useQuery({
     queryKey: ['risky-users'],
     enabled: tab === 'risky',
     queryFn: () => listRiskyUsersFn(),
+    staleTime: 3 * 60_000,
   })
 
   const snapshotMutation = useMutation({

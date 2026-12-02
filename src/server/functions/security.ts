@@ -7,6 +7,7 @@ import {
   requireSession,
 } from '~/server/auth/guards'
 import { requireEntitlement } from '~/server/billing/entitlements'
+import { cachedGraphRead } from '~/server/cf/cache'
 import { recordAuditLog } from '~/server/db/audit'
 import {
   getGraphClient,
@@ -336,10 +337,20 @@ export const getMfaCoverageReportFn = createServerFn({ method: 'GET' })
     const graph = await getGraphClient()
 
     try {
-      const page = await graph.listUserRegistrationDetails({
-        top: 200,
-        nextLink: data.nextLink,
-      })
+      const fetchPage = () =>
+        graph.listUserRegistrationDetails({
+          top: 200,
+          nextLink: data.nextLink,
+        })
+      const page = data.nextLink
+        ? await fetchPage()
+        : await cachedGraphRead({
+            scope: graph.cacheScope,
+            namespace: 'mfa_registrations',
+            subkey: 'page1',
+            ttlSeconds: 180,
+            fetcher: fetchPage,
+          })
       const summary = summarizeMfaCoverage(page.items)
       return {
         ok: true as const,

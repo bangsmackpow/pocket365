@@ -67,6 +67,7 @@ function MfaReportPage() {
   const reportQuery = useQuery({
     queryKey: ['mfa-coverage', nextLink],
     queryFn: () => getMfaCoverageReportFn({ data: { nextLink } }),
+    staleTime: 5 * 60_000,
   })
 
   const tapMutation = useMutation({

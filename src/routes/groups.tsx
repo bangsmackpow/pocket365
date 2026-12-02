@@ -82,6 +82,7 @@ function GroupsPage() {
     queryKey: ['groups-governance-audit'],
     enabled: tab === 'governance',
     queryFn: () => getGroupsGovernanceAuditFn(),
+    staleTime: 5 * 60_000,
   })
 
   const detailQuery = useQuery({

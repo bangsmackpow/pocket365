@@ -215,7 +215,9 @@ export async function runAutomatedAlertChecks(
       const prevPassSet = new Set(
         prevChecks.filter((c) => c.status === 'pass').map((c) => c.id),
       )
-      const currentScan = await collectCisScan()
+      const currentScan = await collectCisScan(undefined, undefined, {
+        forceRefresh: true,
+      })
       const regressions = currentScan.checks.filter(
         (c) => prevPassSet.has(c.id) && c.status === 'fail',
       )

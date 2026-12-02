@@ -20,10 +20,11 @@ import { enforceRateLimitAsync } from '~/server/security/rate-limit'
 import {
   createAdminConsentRequestUrl,
   createManagedTenantRecord,
+  evictTenantRegistryCache,
   getManagedTenantById,
   listAccessibleTenants,
   listAllManagedTenants,
-  resolveActiveTenantForSession,
+  pickActiveTenant,
   setSessionActiveTenant,
 } from '~/server/tenants/registry'
 
@@ -31,11 +32,11 @@ export const getTenantsCommandCenterFn = createServerFn({
   method: 'GET',
 }).handler(async () => {
   const session = await requireSession()
-  const [accessible, active, plan] = await Promise.all([
+  const [accessible, plan] = await Promise.all([
     listAccessibleTenants(session),
-    resolveActiveTenantForSession(session),
     getActivePlan(session.organizationId),
   ])
+  const active = pickActiveTenant(accessible, session.activeTenantId)
   const db = getDb()
 
   const accessRules = isAdminRole(session.role)
@@ -209,6 +210,7 @@ export const deleteManagedTenantFn = createServerFn({ method: 'POST' })
         ),
       )
       .run()
+    evictTenantRegistryCache(session.organizationId)
     evictTenantGraphClient(target.id, session.organizationId)
 
     await recordAuditLog({
@@ -243,7 +245,7 @@ export const testTenantConnectionFn = createServerFn({ method: 'POST' })
     )
     try {
       const client = await getGraphClient(target.id, session.organizationId)
-      const org = await client.getOrganization()
+      const org = await client.getOrganization({ forceRefresh: true })
       const primaryDomain =
         org?.verifiedDomains.find((d) => d.isDefault)?.name ||
         org?.verifiedDomains[0]?.name ||
@@ -265,6 +267,7 @@ export const testTenantConnectionFn = createServerFn({ method: 'POST' })
         })
         .where(eq(managedTenants.id, target.id))
         .run()
+      evictTenantRegistryCache(session.organizationId)
 
       await recordAuditLog({
         actorOid: session.oid,
@@ -297,6 +300,7 @@ export const testTenantConnectionFn = createServerFn({ method: 'POST' })
         })
         .where(eq(managedTenants.id, target.id))
         .run()
+      evictTenantRegistryCache(session.organizationId)
       throw err
     }
   })
@@ -336,7 +340,7 @@ export const runCrossTenantPostureScanFn = createServerFn({
     try {
       const client = await getGraphClient(t.id)
       const [cis, mfaRes] = await Promise.all([
-        collectCisScan(t.id),
+        collectCisScan(t.id, session.organizationId, { forceRefresh: true }),
         client
           .listUserRegistrationDetails({ top: 500 })
           .then((r) => summarizeMfaCoverage(r.items).mfaCoveragePct)
@@ -384,6 +388,8 @@ export const runCrossTenantPostureScanFn = createServerFn({
       })
     }
   }
+
+  evictTenantRegistryCache(session.organizationId)
 
   await recordAuditLog({
     actorOid: session.oid,

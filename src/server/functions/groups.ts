@@ -2,6 +2,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { requireRole, requireSession } from '~/server/auth/guards'
+import { cachedGraphRead } from '~/server/cf/cache'
 import { recordAuditLog } from '~/server/db/audit'
 import { getRuntimeSettings } from '~/server/db/settings'
 import { getGraphClient } from '~/server/graph/client'
@@ -183,6 +184,14 @@ export const getGroupsGovernanceAuditFn = createServerFn({
 }).handler(async (): Promise<GroupsGovernanceAuditResult> => {
   await requireSession()
   const graph = await getGraphClient()
-  const { groups, ownersExpanded } = await graph.listGroupsForGovernanceAudit(200)
-  return analyzeGroupsGovernance(groups, ownersExpanded)
+  return cachedGraphRead({
+    scope: graph.cacheScope,
+    namespace: 'groups_governance',
+    ttlSeconds: 300,
+    fetcher: async () => {
+      const { groups, ownersExpanded } =
+        await graph.listGroupsForGovernanceAudit(200)
+      return analyzeGroupsGovernance(groups, ownersExpanded)
+    },
+  })
 })

@@ -1,12 +1,18 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { evictSessionCache } from '~/server/auth/session'
+import { clearGraphReadCache } from '~/server/cf/cache'
 import {
   clearTestCloudflareEnv,
   setTestCloudflareEnv,
 } from '~/server/cf/env'
 import { clearMemoryKvForTests } from '~/server/cf/kv'
 import { clearMemoryR2ForTests } from '~/server/cf/r2'
+import { clearAllTenantGraphClients } from '~/server/graph/client'
+import { evictSetupCache } from '~/server/setup/service'
+import { evictTenantRegistryCache } from '~/server/tenants/registry'
 import { closeDb, getDb, setTestD1, type Pocket365Db } from './index'
 import { MIGRATIONS } from './migrate'
+import { evictRuntimeSettingsCache } from './settings'
 
 let activeSqlite: DatabaseSync | null = null
 
@@ -138,6 +144,12 @@ export function initDbForTesting(): Pocket365Db {
   setTestCloudflareEnv({ DB: memD1 })
   clearMemoryKvForTests()
   clearMemoryR2ForTests()
+  evictSessionCache()
+  evictTenantRegistryCache()
+  evictSetupCache()
+  evictRuntimeSettingsCache()
+  clearAllTenantGraphClients()
+  clearGraphReadCache()
   return getDb()
 }
 
@@ -146,6 +158,12 @@ export function closeTestDb(): void {
   clearTestCloudflareEnv()
   clearMemoryKvForTests()
   clearMemoryR2ForTests()
+  evictSessionCache()
+  evictTenantRegistryCache()
+  evictSetupCache()
+  evictRuntimeSettingsCache()
+  clearAllTenantGraphClients()
+  clearGraphReadCache()
   if (activeSqlite) {
     try {
       activeSqlite.close()

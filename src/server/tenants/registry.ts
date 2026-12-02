@@ -22,6 +22,34 @@ import {
   type EffectiveEntraConfig,
 } from '~/server/setup/service'
 
+const TENANT_CACHE_TTL_MS = 30_000
+const seededOrgIds = new Set<string>()
+const tenantListCache = new Map<
+  string,
+  { rows: ManagedTenantRow[]; cachedAt: number }
+>()
+
+export function evictTenantRegistryCache(organizationId?: string): void {
+  if (organizationId) {
+    tenantListCache.delete(organizationId)
+    seededOrgIds.delete(organizationId)
+  } else {
+    tenantListCache.clear()
+    seededOrgIds.clear()
+  }
+}
+
+export function pickActiveTenant(
+  accessible: ManagedTenantRow[],
+  activeTenantId: string | null,
+): ManagedTenantRow | null {
+  if (activeTenantId) {
+    const match = accessible.find((t) => t.id === activeTenantId)
+    if (match) return match
+  }
+  return accessible.find((t) => t.isPrimary === 1) ?? accessible[0] ?? null
+}
+
 /**
  * In `self_hosted` mode, ensures the primary tenant configured via ENTRA_TENANT_ID
  * or the `/setup` wizard is seeded into `managed_tenants` under the default organization.
@@ -55,6 +83,7 @@ export async function ensurePrimaryTenantSeeded(
       .all()
 
     if (anyExisting.length > 0) {
+      let healed = false
       for (const t of anyExisting) {
         if (!t.clientId && defaultClientId) {
           await db
@@ -63,14 +92,21 @@ export async function ensurePrimaryTenantSeeded(
             .where(eq(managedTenants.id, t.id))
             .run()
           t.clientId = defaultClientId
+          healed = true
         }
       }
-      return (
+      if (healed) {
+        tenantListCache.delete(organizationId)
+      }
+      const picked =
         anyExisting.find((t) => t.isPrimary === 1) ||
         anyExisting.find((t) => t.entraTenantId === org.homeEntraTenantId) ||
         anyExisting[0] ||
         null
-      )
+      if (picked) {
+        seededOrgIds.add(organizationId)
+      }
+      return picked
     }
 
     const domainPart = org.ownerUpn.includes('@')
@@ -132,6 +168,11 @@ export async function ensurePrimaryTenantSeeded(
         `[Pocket365 Tenants] Adopted legacy default-org tenant row ${legacyDefault.id} (entraTenantId=${org.homeEntraTenantId}) into organization ${organizationId}`,
       )
 
+      seededOrgIds.add(organizationId)
+      tenantListCache.delete(organizationId)
+      tenantListCache.delete(DEFAULT_ORG_ID)
+      seededOrgIds.delete(DEFAULT_ORG_ID)
+
       return {
         ...legacyDefault,
         organizationId,
@@ -167,6 +208,8 @@ export async function ensurePrimaryTenantSeeded(
     }
     try {
       await db.insert(managedTenants).values(row).run()
+      seededOrgIds.add(organizationId)
+      tenantListCache.delete(organizationId)
       return row
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -181,7 +224,11 @@ export async function ensurePrimaryTenantSeeded(
             ),
           )
           .get()
-        if (raced) return raced
+        if (raced) {
+          seededOrgIds.add(organizationId)
+          tenantListCache.delete(organizationId)
+          return raced
+        }
       }
       throw err
     }
@@ -209,7 +256,9 @@ export async function ensurePrimaryTenantSeeded(
         .where(eq(managedTenants.id, existing.id))
         .run()
       existing.clientId = defaultClientId
+      tenantListCache.delete(DEFAULT_ORG_ID)
     }
+    seededOrgIds.add(DEFAULT_ORG_ID)
     return existing
   }
 
@@ -237,27 +286,50 @@ export async function ensurePrimaryTenantSeeded(
   }
 
   await db.insert(managedTenants).values(row).run()
+  seededOrgIds.add(DEFAULT_ORG_ID)
+  tenantListCache.delete(DEFAULT_ORG_ID)
   return row
 }
 
 export async function listAllManagedTenants(
   organizationId = DEFAULT_ORG_ID,
 ): Promise<ManagedTenantRow[]> {
-  await ensurePrimaryTenantSeeded(organizationId)
+  const cached = tenantListCache.get(organizationId)
+  if (cached && Date.now() - cached.cachedAt < TENANT_CACHE_TTL_MS) {
+    return [...cached.rows]
+  }
+
+  if (!seededOrgIds.has(organizationId)) {
+    await ensurePrimaryTenantSeeded(organizationId)
+  }
+
   const db = getDb()
-  return db
+  const rows = await db
     .select()
     .from(managedTenants)
     .where(eq(managedTenants.organizationId, organizationId))
     .orderBy(asc(managedTenants.createdAt))
     .all()
+
+  tenantListCache.set(organizationId, { rows, cachedAt: Date.now() })
+  return [...rows]
 }
 
 export async function getManagedTenantById(
   id: string,
   organizationId?: string,
 ): Promise<ManagedTenantRow | null> {
-  await ensurePrimaryTenantSeeded(organizationId ?? DEFAULT_ORG_ID)
+  if (organizationId) {
+    const cached = tenantListCache.get(organizationId)
+    if (cached && Date.now() - cached.cachedAt < TENANT_CACHE_TTL_MS) {
+      return cached.rows.find((r) => r.id === id) ?? null
+    }
+  }
+
+  const targetOrg = organizationId ?? DEFAULT_ORG_ID
+  if (!seededOrgIds.has(targetOrg)) {
+    await ensurePrimaryTenantSeeded(targetOrg)
+  }
   const db = getDb()
   const whereClause = organizationId
     ? and(
@@ -316,19 +388,13 @@ export async function canAccessTenant(
 export async function resolveActiveTenantForSession(
   session: SessionUser | null,
 ): Promise<ManagedTenantRow | null> {
-  const orgId = session?.organizationId || DEFAULT_ORG_ID
-  await ensurePrimaryTenantSeeded(orgId)
   if (!session) {
     const all = await listAllManagedTenants(DEFAULT_ORG_ID)
-    return all.find((t) => t.isPrimary === 1) ?? all[0] ?? null
+    return pickActiveTenant(all, null)
   }
 
   const accessible = await listAccessibleTenants(session)
-  if (session.activeTenantId) {
-    const match = accessible.find((t) => t.id === session.activeTenantId)
-    if (match) return match
-  }
-  return accessible.find((t) => t.isPrimary === 1) ?? accessible[0] ?? null
+  return pickActiveTenant(accessible, session.activeTenantId)
 }
 
 export async function setSessionActiveTenant(
@@ -478,6 +544,7 @@ export async function createManagedTenantRecord(params: {
   }
 
   await db.insert(managedTenants).values(row).run()
+  evictTenantRegistryCache(row.organizationId)
   return row
 }
 

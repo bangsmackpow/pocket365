@@ -15,6 +15,16 @@ import { POCKET365_GRAPH_PERMISSIONS } from '~/server/graph/signin-errors'
 import { decryptSecret, encryptSecret } from '~/server/security/crypto'
 
 export const SETUP_CONFIG_KEY = 'setup.entra_config'
+const SETUP_CACHE_TTL_MS = 30_000
+
+let storedSetupCache: {
+  loadedAt: number
+  payload: StoredEntraSetupPayload | null
+} | null = null
+
+export function evictSetupCache(): void {
+  storedSetupCache = null
+}
 
 interface StoredEntraSetupPayload {
   entraTenantId: string
@@ -60,6 +70,9 @@ export function verifySetupBootstrapToken(providedToken?: string): boolean {
 }
 
 export async function getStoredEntraSetup(): Promise<StoredEntraSetupPayload | null> {
+  if (storedSetupCache && Date.now() - storedSetupCache.loadedAt < SETUP_CACHE_TTL_MS) {
+    return storedSetupCache.payload
+  }
   try {
     const db = getDb()
     const row = await db
@@ -67,8 +80,9 @@ export async function getStoredEntraSetup(): Promise<StoredEntraSetupPayload | n
       .from(appSettings)
       .where(eq(appSettings.key, SETUP_CONFIG_KEY))
       .get()
-    if (!row) return null
-    return JSON.parse(row.valueJson) as StoredEntraSetupPayload
+    const payload = row ? (JSON.parse(row.valueJson) as StoredEntraSetupPayload) : null
+    storedSetupCache = { loadedAt: Date.now(), payload }
+    return payload
   } catch {
     return null
   }
@@ -146,9 +160,11 @@ export async function isInitialSetupRequired(): Promise<boolean> {
  * Returns full instance readiness combining Cloudflare Worker secrets/env vars
  * with AES-256-GCM encrypted credentials persisted via the self-hosted `/setup` wizard.
  */
-export async function getEffectiveConfigReadiness(): Promise<ConfigReadiness> {
+export async function getEffectiveConfigReadiness(
+  preloadedEffective?: EffectiveEntraConfig,
+): Promise<ConfigReadiness> {
   const base = getConfigReadiness()
-  const effective = await getEffectiveEntraConfig()
+  const effective = preloadedEffective ?? (await getEffectiveEntraConfig())
 
   const hasCertAuth = Boolean(
     effective.graphClientId &&
@@ -240,6 +256,8 @@ export async function saveEntraSetupConfig(params: {
       },
     })
     .run()
+
+  evictSetupCache()
 }
 
 export async function testEntraGraphSetup(params: {

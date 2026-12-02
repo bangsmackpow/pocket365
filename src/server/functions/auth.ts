@@ -8,29 +8,29 @@ import {
 } from '~/server/setup/service'
 import {
   listAccessibleTenants,
-  resolveActiveTenantForSession,
+  pickActiveTenant,
 } from '~/server/tenants/registry'
 
 export const getSessionFn = createServerFn({ method: 'GET' }).handler(async () => {
   const session = await getCurrentSession()
   const cfg = getConfig()
-  const [readiness, effective, plan] = await Promise.all([
-    getEffectiveConfigReadiness(),
+  const [effective, plan, accessibleRows] = await Promise.all([
     getEffectiveEntraConfig(),
     getActivePlan(session?.organizationId),
+    session ? listAccessibleTenants(session) : Promise.resolve([]),
   ])
 
-  const accessibleTenants = session
-    ? (await listAccessibleTenants(session)).map((t) => ({
-        id: t.id,
-        displayName: t.displayName,
-        primaryDomain: t.primaryDomain,
-        isPrimary: t.isPrimary === 1,
-      }))
-    : []
+  const readiness = await getEffectiveConfigReadiness(effective)
+
+  const accessibleTenants = accessibleRows.map((t) => ({
+    id: t.id,
+    displayName: t.displayName,
+    primaryDomain: t.primaryDomain,
+    isPrimary: t.isPrimary === 1,
+  }))
 
   const activeTenant = session
-    ? await resolveActiveTenantForSession(session)
+    ? pickActiveTenant(accessibleRows, session.activeTenantId)
     : null
 
   const needsSetup =

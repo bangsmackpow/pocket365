@@ -47,7 +47,8 @@ function AdminPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ['dashboard'],
-    queryFn: () => getDashboardDataFn(),
+    queryFn: () => getDashboardDataFn({ data: {} }),
+    staleTime: 5 * 60_000,
   })
 
   const permsQuery = useQuery({

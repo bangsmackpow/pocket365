@@ -20,7 +20,24 @@ export const DEFAULT_RUNTIME_SETTINGS: RuntimeSettings = {
   autoRemediateDrift: false,
 }
 
+const RUNTIME_SETTINGS_CACHE_TTL_MS = 30_000
+let runtimeSettingsCache: {
+  settings: RuntimeSettings
+  cachedAt: number
+} | null = null
+
+export function evictRuntimeSettingsCache(): void {
+  runtimeSettingsCache = null
+}
+
 export async function getRuntimeSettings(): Promise<RuntimeSettings> {
+  if (
+    runtimeSettingsCache &&
+    Date.now() - runtimeSettingsCache.cachedAt < RUNTIME_SETTINGS_CACHE_TTL_MS
+  ) {
+    return runtimeSettingsCache.settings
+  }
+
   const db = getDb()
   const rows = await db.select().from(appSettings).all()
   const merged: Record<string, unknown> = { ...DEFAULT_RUNTIME_SETTINGS }
@@ -36,7 +53,9 @@ export async function getRuntimeSettings(): Promise<RuntimeSettings> {
   }
 
   const parsed = runtimeSettingsSchema.safeParse(merged)
-  return parsed.success ? parsed.data : DEFAULT_RUNTIME_SETTINGS
+  const settings = parsed.success ? parsed.data : DEFAULT_RUNTIME_SETTINGS
+  runtimeSettingsCache = { settings, cachedAt: Date.now() }
+  return settings
 }
 
 export async function updateRuntimeSettings(
@@ -73,5 +92,6 @@ export async function updateRuntimeSettings(
       .run()
   }
 
+  evictRuntimeSettingsCache()
   return next
 }

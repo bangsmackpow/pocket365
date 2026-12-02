@@ -33,11 +33,18 @@ async function waitMs(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export const runCisBenchmarkScanFn = createServerFn({ method: 'GET' }).handler(
-  async () => {
+const cisScanInputSchema = z.object({
+  forceRefresh: z.boolean().optional(),
+})
+
+export const runCisBenchmarkScanFn = createServerFn({ method: 'GET' })
+  .validator((input: unknown) => cisScanInputSchema.parse(input ?? {}))
+  .handler(async ({ data }) => {
     const session = await requireSession()
     await requireEntitlement('cis.benchmarks', session)
-    const scan = await collectCisScan()
+    const scan = await collectCisScan(undefined, undefined, {
+      forceRefresh: data.forceRefresh,
+    })
     const db = getDb()
     const history = await db
       .select({
@@ -67,7 +74,9 @@ export const saveCisSnapshotFn = createServerFn({ method: 'POST' }).handler(
   async () => {
     const session = await requireRole('admin', undefined, 'cis.save_snapshot')
     await requireEntitlement('cis.benchmarks', session)
-    const scan = await collectCisScan()
+    const scan = await collectCisScan(undefined, undefined, {
+      forceRefresh: true,
+    })
     const db = getDb()
     const id = crypto.randomUUID()
     const createdAt = Date.now()
@@ -173,7 +182,9 @@ export const applyCisRemediationFn = createServerFn({ method: 'POST' })
 
       // Poll Entra briefly for read-after-write replication before returning the refreshed scan
       const targetCheckId = REMEDIATION_TO_CHECK_ID[id]
-      let refreshedScan = await collectCisScan()
+      let refreshedScan = await collectCisScan(undefined, undefined, {
+        forceRefresh: true,
+      })
       for (let attempt = 0; attempt < 3; attempt++) {
         const updatedCheck = refreshedScan.checks.find(
           (c) => c.id === targetCheckId,
@@ -182,7 +193,9 @@ export const applyCisRemediationFn = createServerFn({ method: 'POST' })
           break
         }
         await waitMs(1500)
-        refreshedScan = await collectCisScan()
+        refreshedScan = await collectCisScan(undefined, undefined, {
+          forceRefresh: true,
+        })
       }
 
       const verifiedPass =

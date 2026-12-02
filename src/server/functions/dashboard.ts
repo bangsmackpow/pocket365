@@ -108,8 +108,13 @@ export interface DashboardDataResult {
   recentJobs: JobRow[]
 }
 
-export const getDashboardDataFn = createServerFn({ method: 'GET' }).handler(
-  async (): Promise<DashboardDataResult> => {
+const dashboardInputSchema = z.object({
+  forceRefresh: z.boolean().optional(),
+})
+
+export const getDashboardDataFn = createServerFn({ method: 'GET' })
+  .validator((input: unknown) => dashboardInputSchema.parse(input ?? {}))
+  .handler(async ({ data }): Promise<DashboardDataResult> => {
     const session = await requireSession()
     const orgId = session.organizationId || DEFAULT_ORG_ID
     const db = getDb()
@@ -169,10 +174,15 @@ export const getDashboardDataFn = createServerFn({ method: 'GET' }).handler(
     if (readiness.graphConfigured) {
       try {
         const graph = await getGraphClient()
+        const forceRefresh = Boolean(data.forceRefresh)
         const [org, skus, cisScan, rawMfaRegs] = await Promise.all([
-          graph.getOrganization().catch(() => null),
-          graph.listSubscribedSkus().catch(() => []),
-          cisBenchmarksEnabled ? collectCisScan().catch(() => null) : Promise.resolve(null),
+          graph.getOrganization({ forceRefresh }).catch(() => null),
+          graph.listSubscribedSkus({ forceRefresh }).catch(() => []),
+          cisBenchmarksEnabled
+            ? collectCisScan(undefined, undefined, { forceRefresh }).catch(
+                () => null,
+              )
+            : Promise.resolve(null),
           !cisBenchmarksEnabled
             ? graph
                 .listUserRegistrationDetails({ top: 500 })

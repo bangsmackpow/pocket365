@@ -59,7 +59,21 @@ function CisBenchmarksPage() {
 
   const scanQuery = useQuery({
     queryKey: ['cis-benchmarks'],
-    queryFn: () => runCisBenchmarkScanFn(),
+    queryFn: () => runCisBenchmarkScanFn({ data: {} }),
+    staleTime: 5 * 60_000,
+  })
+
+  const forceRescanMutation = useMutation({
+    mutationFn: () => runCisBenchmarkScanFn({ data: { forceRefresh: true } }),
+    onSuccess: (fresh) => {
+      queryClient.setQueryData(['cis-benchmarks'], fresh)
+    },
+    onError: (err) => {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'CIS benchmark re-scan failed.',
+      })
+    },
   })
 
   const remediateMutation = useMutation({
@@ -277,11 +291,12 @@ function CisBenchmarksPage() {
           </button>
           <button
             type="button"
-            onClick={() => scanQuery.refetch()}
+            disabled={scanQuery.isFetching || forceRescanMutation.isPending}
+            onClick={() => forceRescanMutation.mutate()}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
           >
             <RefreshCw
-              className={`h-4 w-4 ${scanQuery.isFetching ? 'animate-spin' : ''}`}
+              className={`h-4 w-4 ${scanQuery.isFetching || forceRescanMutation.isPending ? 'animate-spin' : ''}`}
             />
             Re-scan Tenant
           </button>

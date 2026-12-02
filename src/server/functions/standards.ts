@@ -3,6 +3,7 @@ import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { requireRole, requireSession } from '~/server/auth/guards'
 import { requireEntitlement } from '~/server/billing/entitlements'
+import { invalidateGraphCache } from '~/server/cf/cache'
 import { recordAuditLog } from '~/server/db/audit'
 import type { CisRemediationId } from '~/server/graph/cis-benchmarks'
 import { executeCisRemediation } from '~/server/graph/cis-remediation'
@@ -233,6 +234,10 @@ export const applySecurityStandardFn = createServerFn({ method: 'POST' })
               message: err instanceof Error ? err.message : String(err),
             })
           }
+        }
+
+        if (appliedCount > 0) {
+          await invalidateGraphCache(graph.cacheScope, ['cis_scan'])
         }
 
         await recordAuditLog({

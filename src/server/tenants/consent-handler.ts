@@ -13,6 +13,7 @@ import { buildCanonicalUrl, getClientIp } from '~/server/http/proxy'
 import { DEFAULT_ORG_ID } from '~/server/orgs/service'
 import {
   createManagedTenantRecord,
+  evictTenantRegistryCache,
   listAllManagedTenants,
 } from '~/server/tenants/registry'
 
@@ -226,7 +227,7 @@ export async function handleTenantAdminConsentCallback(
     try {
       await invalidateTenantGraphTokenCache(record.id, orgId)
       const client = await getGraphClient(record.id, orgId)
-      const org = await client.getOrganization()
+      const org = await client.getOrganization({ forceRefresh: true })
       if (org) {
         const primaryDomain =
           org.verifiedDomains.find((d) => d.isDefault)?.name ||
@@ -258,6 +259,7 @@ export async function handleTenantAdminConsentCallback(
         .where(eq(managedTenants.id, record.id))
         .run()
     }
+    evictTenantRegistryCache(orgId)
 
     await recordAuditLog({
       organizationId: orgId,

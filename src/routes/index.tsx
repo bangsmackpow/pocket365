@@ -63,7 +63,21 @@ export function DashboardPage() {
 
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['dashboard'],
-    queryFn: () => getDashboardDataFn(),
+    queryFn: () => getDashboardDataFn({ data: {} }),
+    staleTime: 5 * 60_000,
+  })
+
+  const forceRescanMutation = useMutation({
+    mutationFn: () => getDashboardDataFn({ data: { forceRefresh: true } }),
+    onSuccess: (fresh) => {
+      queryClient.setQueryData(['dashboard'], fresh)
+    },
+    onError: (err) => {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Dashboard re-scan failed.',
+      })
+    },
   })
 
   const remediateMutation = useMutation({
@@ -216,11 +230,13 @@ export function DashboardPage() {
 
           <button
             type="button"
-            onClick={() => refetch()}
-            disabled={isFetching}
+            onClick={() => forceRescanMutation.mutate()}
+            disabled={isFetching || forceRescanMutation.isPending}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isFetching || forceRescanMutation.isPending ? 'animate-spin' : ''}`}
+            />
             Re-scan
           </button>
 

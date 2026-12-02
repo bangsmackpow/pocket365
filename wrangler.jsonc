@@ -4,6 +4,9 @@
   "workers_dev": false,
   "compatibility_date": "2025-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  "placement": {
+    "mode": "smart"
+  },
   "observability": {
     "enabled": true
   },

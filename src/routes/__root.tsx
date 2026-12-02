@@ -15,8 +15,12 @@ export interface RouterContext {
 }
 
 export const Route = createRootRouteWithContext<RouterContext>()({
-  beforeLoad: async () => {
-    const auth = await getSessionFn()
+  beforeLoad: async ({ context }) => {
+    const auth = await context.queryClient.fetchQuery({
+      queryKey: ['session'],
+      queryFn: () => getSessionFn(),
+      staleTime: 60_000,
+    })
     return { auth }
   },
   head: () => ({

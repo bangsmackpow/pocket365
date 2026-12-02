@@ -1,5 +1,10 @@
 import { eq } from 'drizzle-orm'
 import { getCurrentSession } from '~/server/auth/guards'
+import {
+  cachedGraphRead,
+  invalidateGraphCache,
+  type GraphCacheScope,
+} from '~/server/cf/cache'
 import { getConfig } from '~/server/config'
 import { getDb } from '~/server/db'
 import { organizations } from '~/server/db/schema'
@@ -554,6 +559,7 @@ export interface GraphClientDependencies {
   sleepImpl?: (ms: number) => Promise<void>
   maxRetries?: number
   baseBackoffMs?: number
+  cacheScope?: GraphCacheScope
 }
 
 const defaultSleep = (ms: number) =>
@@ -577,6 +583,7 @@ export function resolveAuthMethodSegment(odataType: string): string | null {
 }
 
 export class MicrosoftGraphClient {
+  public readonly cacheScope?: GraphCacheScope
   private readonly tokenProvider: GraphTokenProvider
   private readonly fetchImpl: typeof fetch
   private readonly sleepImpl: (ms: number) => Promise<void>
@@ -584,6 +591,7 @@ export class MicrosoftGraphClient {
   private readonly baseBackoffOverride?: number
 
   constructor(deps: GraphClientDependencies = {}) {
+    this.cacheScope = deps.cacheScope
     this.tokenProvider = deps.tokenProvider ?? getGraphTokenProvider()
     const rawFetch = deps.fetchImpl ?? globalThis.fetch
     this.fetchImpl = (input: RequestInfo | URL, init?: RequestInit) =>
@@ -695,18 +703,38 @@ export class MicrosoftGraphClient {
     )
   }
 
-  public async getOrganization(): Promise<GraphOrganization | null> {
-    const res = await this.request<{ value: GraphOrganization[] }>(
-      '/organization?$select=id,displayName,verifiedDomains',
-    )
-    return res.value[0] ?? null
+  public async getOrganization(
+    opts?: { forceRefresh?: boolean },
+  ): Promise<GraphOrganization | null> {
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'organization',
+      ttlSeconds: 600,
+      forceRefresh: opts?.forceRefresh,
+      fetcher: async () => {
+        const res = await this.request<{ value: GraphOrganization[] }>(
+          '/organization?$select=id,displayName,verifiedDomains',
+        )
+        return res.value[0] ?? null
+      },
+    })
   }
 
-  public async listSubscribedSkus(): Promise<GraphSubscribedSku[]> {
-    const res = await this.request<{ value: GraphSubscribedSku[] }>(
-      '/subscribedSkus?$select=id,skuId,skuPartNumber,capabilityStatus,consumedUnits,prepaidUnits',
-    )
-    return res.value ?? []
+  public async listSubscribedSkus(
+    opts?: { forceRefresh?: boolean },
+  ): Promise<GraphSubscribedSku[]> {
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'subscribed_skus',
+      ttlSeconds: 300,
+      forceRefresh: opts?.forceRefresh,
+      fetcher: async () => {
+        const res = await this.request<{ value: GraphSubscribedSku[] }>(
+          '/subscribedSkus?$select=id,skuId,skuPartNumber,capabilityStatus,consumedUnits,prepaidUnits',
+        )
+        return res.value ?? []
+      },
+    })
   }
 
   public async listUsers(params: {
@@ -786,7 +814,7 @@ export class MicrosoftGraphClient {
     addSkuIds: string[],
     removeSkuIds: string[],
   ): Promise<GraphUser> {
-    return this.request<GraphUser>(
+    const updated = await this.request<GraphUser>(
       `/users/${encodeURIComponent(userId)}/assignLicense`,
       {
         method: 'POST',
@@ -799,6 +827,8 @@ export class MicrosoftGraphClient {
         },
       },
     )
+    void invalidateGraphCache(this.cacheScope, ['subscribed_skus'])
+    return updated
   }
 
   public async listGroups(params: {
@@ -1243,10 +1273,17 @@ export class MicrosoftGraphClient {
   }
 
   public async listDirectoryRolesWithMembers(): Promise<GraphDirectoryRole[]> {
-    const res = await this.request<{ value: GraphDirectoryRole[] }>(
-      '/directoryRoles?$expand=members($select=id,displayName,userPrincipalName,accountEnabled)',
-    )
-    return res.value ?? []
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'directory_roles',
+      ttlSeconds: 180,
+      fetcher: async () => {
+        const res = await this.request<{ value: GraphDirectoryRole[] }>(
+          '/directoryRoles?$expand=members($select=id,displayName,userPrincipalName,accountEnabled)',
+        )
+        return res.value ?? []
+      },
+    })
   }
 
   public async addDirectoryRoleMember(
@@ -1326,26 +1363,49 @@ export class MicrosoftGraphClient {
   }
 
   public async listDomains(): Promise<GraphDomain[]> {
-    const res = await this.request<{ value: GraphDomain[] }>('/domains')
-    return res.value ?? []
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'domains',
+      ttlSeconds: 600,
+      fetcher: async () => {
+        const res = await this.request<{ value: GraphDomain[] }>('/domains')
+        return res.value ?? []
+      },
+    })
   }
 
   public async listConditionalAccessPoliciesSummary(): Promise<
     Array<{ id: string; displayName: string; state: string }>
   > {
-    const res = await this.request<{
-      value: Array<{ id: string; displayName: string; state: string }>
-    }>('/identity/conditionalAccess/policies?$select=id,displayName,state&$top=50')
-    return res.value ?? []
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'ca_policies',
+      subkey: 'summary',
+      ttlSeconds: 180,
+      fetcher: async () => {
+        const res = await this.request<{
+          value: Array<{ id: string; displayName: string; state: string }>
+        }>('/identity/conditionalAccess/policies?$select=id,displayName,state&$top=50')
+        return res.value ?? []
+      },
+    })
   }
 
   public async listConditionalAccessPoliciesFull(): Promise<
     GraphConditionalAccessPolicy[]
   > {
-    const res = await this.request<{ value: GraphConditionalAccessPolicy[] }>(
-      '/identity/conditionalAccess/policies?$top=100',
-    )
-    return res.value ?? []
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'ca_policies',
+      subkey: 'full',
+      ttlSeconds: 180,
+      fetcher: async () => {
+        const res = await this.request<{ value: GraphConditionalAccessPolicy[] }>(
+          '/identity/conditionalAccess/policies?$top=100',
+        )
+        return res.value ?? []
+      },
+    })
   }
 
   public async setConditionalAccessPolicyState(
@@ -1359,18 +1419,29 @@ export class MicrosoftGraphClient {
         body: { state },
       },
     )
+    void invalidateGraphCache(
+      this.cacheScope,
+      ['ca_policies', 'cis_scan'],
+      ['default', 'summary', 'full'],
+    )
   }
 
   public async createConditionalAccessPolicy(
     body: Record<string, unknown>,
   ): Promise<GraphConditionalAccessPolicy> {
-    return this.request<GraphConditionalAccessPolicy>(
+    const created = await this.request<GraphConditionalAccessPolicy>(
       '/identity/conditionalAccess/policies',
       {
         method: 'POST',
         body,
       },
     )
+    void invalidateGraphCache(
+      this.cacheScope,
+      ['ca_policies', 'cis_scan'],
+      ['default', 'summary', 'full'],
+    )
+    return created
   }
 
   public async listApplications(top = 150): Promise<GraphApplication[]> {
@@ -1523,17 +1594,32 @@ export class MicrosoftGraphClient {
   }
 
   public async getLatestSecureScore(): Promise<GraphSecureScore | null> {
-    const res = await this.request<{ value: GraphSecureScore[] }>(
-      '/security/secureScores?$top=1',
-    )
-    return res.value[0] ?? null
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'secure_score',
+      ttlSeconds: 300,
+      fetcher: async () => {
+        const res = await this.request<{ value: GraphSecureScore[] }>(
+          '/security/secureScores?$top=1',
+        )
+        return res.value[0] ?? null
+      },
+    })
   }
 
   public async listSecurityAlerts(top = 50): Promise<GraphSecurityAlert[]> {
-    const res = await this.request<{ value: GraphSecurityAlert[] }>(
-      `/security/alerts_v2?$top=${Math.min(Math.max(top, 1), 200)}&$orderby=createdDateTime desc`,
-    )
-    return res.value ?? []
+    return cachedGraphRead({
+      scope: this.cacheScope,
+      namespace: 'security_alerts',
+      subkey: String(top),
+      ttlSeconds: 120,
+      fetcher: async () => {
+        const res = await this.request<{ value: GraphSecurityAlert[] }>(
+          `/security/alerts_v2?$top=${Math.min(Math.max(top, 1), 200)}&$orderby=createdDateTime desc`,
+        )
+        return res.value ?? []
+      },
+    })
   }
 
   public async getSharePointSettings(): Promise<GraphSharePointSettings> {
@@ -1699,12 +1785,19 @@ export async function getGraphClient(
   }
 
   if (tenantRow && tenantRow.entraTenantId) {
-    const cacheKey = `${tenantRow.organizationId || orgId}:${tenantRow.id}`
+    const effectiveOrgId = tenantRow.organizationId || orgId
+    const cacheKey = `${effectiveOrgId}:${tenantRow.id}`
     const cached = tenantClients.get(cacheKey)
     if (cached) return cached
     const creds = resolveTenantGraphCredentials(tenantRow, effective)
     const provider = new GraphTokenProvider(fetch, creds)
-    const client = new MicrosoftGraphClient({ tokenProvider: provider })
+    const client = new MicrosoftGraphClient({
+      tokenProvider: provider,
+      cacheScope: {
+        organizationId: effectiveOrgId,
+        tenantKey: tenantRow.entraTenantId,
+      },
+    })
     tenantClients.set(cacheKey, client)
     return client
   }
@@ -1718,6 +1811,9 @@ export async function getGraphClient(
     .get()
   const cfg = getConfig()
   if (org && org.homeEntraTenantId) {
+    const cacheKey = `org:${orgId}:${org.homeEntraTenantId}`
+    const cached = tenantClients.get(cacheKey)
+    if (cached) return cached
     const creds: TenantGraphCredentials = {
       organizationId: orgId,
       entraTenantId: org.homeEntraTenantId,
@@ -1739,7 +1835,15 @@ export async function getGraphClient(
         cfg.graphCertPrivateKey || effective.graphCertPrivateKey || undefined,
     }
     const provider = new GraphTokenProvider(fetch, creds)
-    return new MicrosoftGraphClient({ tokenProvider: provider })
+    const client = new MicrosoftGraphClient({
+      tokenProvider: provider,
+      cacheScope: {
+        organizationId: orgId,
+        tenantKey: org.homeEntraTenantId,
+      },
+    })
+    tenantClients.set(cacheKey, client)
+    return client
   }
 
   // Strict Organization Isolation: In SaaS mode or for non-default org, never fall back to default
@@ -1752,6 +1856,9 @@ export async function getGraphClient(
   // Fallback for default org / self-hosted mode
   const primaryTenantId = cfg.entraTenantId || effective.entraTenantId
   if (primaryTenantId) {
+    const cacheKey = `primary:${DEFAULT_ORG_ID}:${primaryTenantId}`
+    const cached = tenantClients.get(cacheKey)
+    if (cached) return cached
     const creds: TenantGraphCredentials = {
       organizationId: DEFAULT_ORG_ID,
       entraTenantId: primaryTenantId,
@@ -1773,7 +1880,15 @@ export async function getGraphClient(
         cfg.graphCertPrivateKey || effective.graphCertPrivateKey || undefined,
     }
     const provider = new GraphTokenProvider(fetch, creds)
-    return new MicrosoftGraphClient({ tokenProvider: provider })
+    const client = new MicrosoftGraphClient({
+      tokenProvider: provider,
+      cacheScope: {
+        organizationId: DEFAULT_ORG_ID,
+        tenantKey: primaryTenantId,
+      },
+    })
+    tenantClients.set(cacheKey, client)
+    return client
   }
 
   if (!defaultClient) {
